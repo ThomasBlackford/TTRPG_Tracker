@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ScrollText, Copy, Trash2, CalendarPlus, ChevronDown, ChevronRight, Search, Swords } from 'lucide-react'
+import { ScrollText, Copy, Trash2, ClipboardList, ChevronDown, ChevronRight, Search, Swords } from 'lucide-react'
 import type { LogEntry, LogKind } from '../types'
 import { LOG_KINDS, clock, kindColor } from '../lib/logStyle'
 import { confirmAsync } from '../lib/confirm'
@@ -94,9 +94,13 @@ export function LogPage() {
     flash('Copied to the clipboard.')
   }
 
-  async function toTimeline(g: Group) {
-    const r = await window.api.log.toTimeline(g.key)
-    flash(r.ok ? `Added "${r.title}" to the Timeline.` : r.error ?? 'Could not add it.', !r.ok)
+  async function copySummary(g: Group) {
+    const r = await window.api.log.summary(g.key)
+    if (!r.ok) { flash(r.error ?? 'Nothing to summarise.', true); return }
+    await navigator.clipboard.writeText(`## ${r.title}
+
+${r.body}`)
+    flash('Fight summary copied, ready to paste into your notes.')
   }
 
   async function clearAll() {
@@ -167,8 +171,8 @@ export function LogPage() {
                     </button>
                     <button onClick={() => copy(g)} className="p-1.5 text-slate-500 hover:text-white border border-border transition-colors" title="Copy as text"><Copy size={12} /></button>
                     {g.combat && (
-                      <button onClick={() => toTimeline(g)} className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] uppercase tracking-wider text-slate-400 hover:text-white border border-border hover:border-amber-500/50 transition-colors" title="Write this fight's highlights onto the Timeline">
-                        <CalendarPlus size={12} /> To Timeline
+                      <button onClick={() => copySummary(g)} className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] uppercase tracking-wider text-slate-400 hover:text-white border border-border hover:border-amber-500/50 transition-colors" title="Copy this fight's highlights to paste into a session note">
+                        <ClipboardList size={12} /> Copy summary
                       </button>
                     )}
                   </div>

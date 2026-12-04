@@ -80,6 +80,7 @@ interface Recharge {
 
 export interface MonsterInit {
   name: string
+  image_path?: string | null // an NPC's picture from the vault, carried onto its map token
   hp_max?: number
   ac?: number
   initiative?: number
@@ -376,8 +377,8 @@ function insertMonsters(db: Db, data: MonsterInit): void {
     db.prepare(
       `INSERT INTO encounter_combatants
        (id, name, type, hp_current, hp_max, ac, initiative, sort_order, conditions, init_mod, xp,
-        legendary_max, legendary_current, legres_max, legres_current, recharges, statblock, hidden)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        legendary_max, legendary_current, legres_max, legres_current, recharges, statblock, hidden, image_path)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(
       uuidv4(),
       numbered ? `${data.name.trim()} ${existingSame + i + 1}` : data.name.trim(),
@@ -390,7 +391,8 @@ function insertMonsters(db: Db, data: MonsterInit): void {
       '[]',
       mod,
       data.xp ?? 0,
-      legendary, legendary, legRes, legRes, JSON.stringify(recharges), statblock, data.hidden ? 1 : 0
+      legendary, legendary, legRes, legRes, JSON.stringify(recharges), statblock, data.hidden ? 1 : 0,
+      data.image_path ?? null
     )
   }
   logEvent('combat', `${qty > 1 ? `${qty} × ` : ''}${data.name.trim()} joined the fight.`)

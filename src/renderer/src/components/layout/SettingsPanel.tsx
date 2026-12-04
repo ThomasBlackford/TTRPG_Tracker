@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { X, Download, Upload, FolderOpen } from 'lucide-react'
+import { X, Download, Upload, FolderOpen, BookOpen, Info } from 'lucide-react'
+import { useVaultStore } from '../../store/vaultStore'
+import { SetupGuideModal } from '../notes/SetupGuide'
 import type { ColorTheme, SidebarSide, StyleTheme } from '../../contexts/SettingsContext'
 import { useSettings } from '../../contexts/SettingsContext'
 import { confirmAsync } from '../../lib/confirm'
@@ -33,6 +35,12 @@ export function SettingsPanel({ onClose }: Props) {
   const [backups, setBackups] = useState<{ name: string; size: number; modified: number }[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null)
+  const { status, setStatus } = useVaultStore()
+  const [guide, setGuide] = useState(false)
+
+  async function chooseVault() {
+    setStatus(await window.api.vault.choose())
+  }
 
   useEffect(() => {
     window.api.backup.info().then((i) => setBackups(i.autos)).catch(() => {})
@@ -103,9 +111,36 @@ export function SettingsPanel({ onClose }: Props) {
         </div>
 
         <div className="space-y-3 mt-7 pt-5 border-t border-border">
+          <h3 className="text-[10px] uppercase tracking-[0.25em] text-slate-500 font-medium">Obsidian vault</h3>
+          {status?.root ? (
+            <p className="text-xs text-slate-400 break-all flex items-start gap-2">
+              <BookOpen size={13} className="flex-shrink-0 mt-0.5 text-amber-500/80" />
+              <span>
+                {status.root}
+                {!status.ok && <span className="block text-red-400 mt-0.5">{status.error ?? 'Can’t read this folder.'}</span>}
+              </span>
+            </p>
+          ) : (
+            <p className="text-xs text-slate-500">No vault linked. Your notes, maps and timeline all come from it.</p>
+          )}
+          <div className="grid grid-cols-3 gap-2">
+            <button onClick={chooseVault} className="btn-ghost border-border text-xs flex items-center justify-center gap-1.5">
+              <FolderOpen size={12} /> {status?.root ? 'Change…' : 'Choose…'}
+            </button>
+            <button onClick={() => window.api.vault.revealFolder()} disabled={!status?.root} className="btn-ghost border-border text-xs disabled:opacity-40">
+              Open folder
+            </button>
+            <button onClick={() => setGuide(true)} className="btn-ghost border-border text-xs flex items-center justify-center gap-1.5">
+              <Info size={12} /> Guide
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-600">LoreKeeper only reads your notes. Backups don’t include the vault — keep it in git or a synced folder.</p>
+        </div>
+
+        <div className="space-y-3 mt-7 pt-5 border-t border-border">
           <h3 className="text-[10px] uppercase tracking-[0.25em] text-slate-500 font-medium">Backup &amp; restore</h3>
           <p className="text-xs text-slate-500 leading-relaxed">
-            Your whole campaign — cards, party, maps and their images — in one file. Keep a copy somewhere other than this
+            Everything LoreKeeper keeps itself — party, fights, map pins, fog, timeline layout and uploaded images — in one file. Keep a copy somewhere other than this
             PC, and use it to move LoreKeeper to a new computer.
           </p>
           <div className="grid grid-cols-2 gap-2">
@@ -143,6 +178,7 @@ export function SettingsPanel({ onClose }: Props) {
           </div>
         </div>
       </div>
+      {guide && <SetupGuideModal onClose={() => setGuide(false)} />}
     </div>
   )
 }

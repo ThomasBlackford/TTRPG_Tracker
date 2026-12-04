@@ -437,4 +437,52 @@ function runMigrations(): void {
 
     d.prepare('UPDATE schema_version SET version = 8').run()
   }
+
+  if (v < 9) {
+    // Notes move to an Obsidian vault that LoreKeeper only reads. Everything
+    // LoreKeeper keeps about a note or picture is stored against its path in
+    // the vault (relative, forward slashes), so it survives the vault moving.
+    const addCols = (table: string, defs: Record<string, string>): void => {
+      const have = new Set((d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name))
+      for (const [name, def] of Object.entries(defs)) {
+        if (!have.has(name)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`)
+      }
+    }
+    addCols('maps', { vault_path: 'TEXT' })
+    addCols('map_pins', { note_path: 'TEXT' })
+    addCols('party_members', { note_path: 'TEXT' })
+    addCols('encounter_combatants', { image_path: 'TEXT' })
+    d.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_maps_vault_path ON maps(vault_path) WHERE vault_path IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS faction_rep (
+        party_member_id TEXT NOT NULL REFERENCES party_members(id) ON DELETE CASCADE,
+        note_path       TEXT NOT NULL,
+        score           INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (party_member_id, note_path)
+      );
+
+      CREATE TABLE IF NOT EXISTS faction_hidden (
+        note_path TEXT PRIMARY KEY
+      );
+
+      CREATE TABLE IF NOT EXISTS timeline_positions (
+        note_path  TEXT PRIMARY KEY,
+        x          REAL NOT NULL,
+        y          REAL NOT NULL DEFAULT 0,
+        year_label TEXT NOT NULL DEFAULT '',
+        seen       INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS timeline_ages (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        color      TEXT NOT NULL DEFAULT '#7f1d1d',
+        start_path TEXT,
+        created_at TEXT NOT NULL
+      );
+    `)
+    d.prepare('UPDATE schema_version SET version = 9').run()
+  }
 }

@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react'
-import { X, UserCircle2, Minus, Plus } from 'lucide-react'
+import { X, UserCircle2, Minus, Plus, BookOpen, EyeOff, Eye } from 'lucide-react'
 import type { PartyMember, Reputation } from '../../types'
 import { FactionRepBar } from './FactionRepBar'
+import { useVaultStore } from '../../store/vaultStore'
+import { useNoteStore } from '../../store/noteStore'
+import { noteForCharacter } from '../../lib/vault'
 
 export function MemberDetailModal({
   member,
@@ -12,13 +15,25 @@ export function MemberDetailModal({
 }) {
   const [reps, setReps] = useState<Reputation[]>([])
   const [loading, setLoading] = useState(true)
+  const [hidden, setHidden] = useState<string[]>([])
+  const [showHidden, setShowHidden] = useState(false)
+  const { index, status, byPath } = useVaultStore()
+  const { openNote } = useNoteStore()
+  const note = noteForCharacter(index, member.name, member.note_path ?? null)
 
-  useEffect(() => {
-    window.api.party.getReputation(member.id).then((data) => {
-      setReps(data as Reputation[])
-      setLoading(false)
-    })
-  }, [member.id])
+  async function load() {
+    const [data, h] = await Promise.all([window.api.party.getReputation(member.id), window.api.party.hiddenFactions()])
+    setReps(data as Reputation[])
+    setHidden(h)
+    setLoading(false)
+  }
+
+  useEffect(() => { load() }, [member.id, status?.version])
+
+  async function setFactionHidden(path: string, hide: boolean) {
+    await window.api.party.setFactionHidden(path, hide)
+    load()
+  }
 
   async function handleRepChange(factionId: string, score: number) {
     const clamped = Math.min(100, Math.max(-100, score))
@@ -54,6 +69,11 @@ export function MemberDetailModal({
               <p className="text-sm text-slate-500">{member.player_name}</p>
             )}
           </div>
+          {note && (
+            <button onClick={() => { openNote(note.path); onClose() }} className="btn-ghost text-xs py-1 flex items-center gap-1.5" title={note.path}>
+              <BookOpen size={13} /> Open note
+            </button>
+          )}
           <button onClick={onClose} className="text-slate-500 hover:text-slate-300 transition-colors flex-shrink-0">
             <X size={18} />
           </button>
@@ -74,13 +94,20 @@ export function MemberDetailModal({
             </div>
           ) : reps.length === 0 ? (
             <div className="text-center py-12">
-              <p className="text-slate-500 text-sm">No factions in your library yet.</p>
-              <p className="text-slate-600 text-xs mt-1">Create Faction cards to track reputation here.</p>
+              <p className="text-slate-500 text-sm">{status?.root ? 'No factions to show.' : 'No vault linked yet.'}</p>
+              <p className="text-slate-600 text-xs mt-1">Every note in your vault’s Factions folder (05) is tracked here.</p>
             </div>
           ) : (
             <div className="space-y-6">
               {reps.map((rep) => (
-                <div key={rep.faction_id} className="space-y-2">
+                <div key={rep.faction_id} className="group relative space-y-2">
+                  <button
+                    onClick={() => setFactionHidden(rep.faction_id, true)}
+                    className="absolute -left-4 top-0.5 opacity-0 group-hover:opacity-100 text-slate-600 hover:text-slate-300"
+                    title="Hide this faction from reputation (for everyone in the party)"
+                  >
+                    <EyeOff size={12} />
+                  </button>
                   <FactionRepBar rep={rep} onScoreChange={(s) => handleRepChange(rep.faction_id, s)} />
                   <div className="flex items-center justify-center gap-2">
                     <button
@@ -121,6 +148,24 @@ export function MemberDetailModal({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {hidden.length > 0 && (
+            <div className="mt-6 pt-3 border-t border-border">
+              <button onClick={() => setShowHidden((v) => !v)} className="text-xs text-slate-600 hover:text-slate-400">
+                {showHidden ? 'Hide' : 'Show'} {hidden.length} hidden faction{hidden.length === 1 ? '' : 's'}
+              </button>
+              {showHidden && (
+                <div className="mt-2 space-y-1">
+                  {hidden.map((p) => (
+                    <div key={p} className="flex items-center gap-2 text-xs">
+                      <span className={`flex-1 truncate ${byPath.has(p) ? 'text-slate-400' : 'text-slate-600 line-through'}`}>{byPath.get(p)?.name ?? p.split('/').pop()?.replace(/.md$/, '')}</span>
+                      <button onClick={() => setFactionHidden(p, false)} className="flex items-center gap-1 text-amber-400 hover:text-amber-300"><Eye size={11} /> Show</button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

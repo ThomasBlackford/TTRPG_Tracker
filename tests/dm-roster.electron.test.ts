@@ -7,7 +7,6 @@ import { invoke } from './stubs/electron'
 import { initDb, getDb, closeDb } from '../src/main/db'
 import { registerEncounterHandlers } from '../src/main/ipc/encounter'
 import { registerPartyHandlers, rememberSheetStats } from '../src/main/ipc/party'
-import { registerCardHandlers } from '../src/main/ipc/cards'
 import { registerTokenHandlers } from '../src/main/ipc/tokens'
 
 const dir = mkdtempSync(join(tmpdir(), 'lk-dm-roster-'))
@@ -26,7 +25,6 @@ test('characters added by hand are stored, with current HP starting at max', asy
   initDb(dir)
   registerEncounterHandlers()
   registerPartyHandlers()
-  registerCardHandlers()
   registerTokenHandlers()
   const a = await invoke('party:saveMember', { name: 'Aldric', hp_max: 44, ac: 18, init_mod: 1, level: 5, resources: [] })
   assert.equal(a.hp_current, 44)
@@ -136,21 +134,3 @@ test('hidden creatures hide their tokens too; defeated ones can be cleared', asy
   assert.ok(s.combatants.some((c) => c.name === 'Aldric'))
 })
 
-test('graph links and positions are saved, and renaming a note carries its [[links]]', async () => {
-  const mira = await invoke('cards:save', { type: 'npc', name: 'Mira', description: '' })
-  const mill = await invoke('cards:save', { type: 'location', name: 'Mill', description: 'Run by [[mira]] — see [[Mira|the miller]] and [[Miranda]].', dm_notes: '[[ Mira ]] lies.' })
-  await invoke('cards:save', { ...mira, name: 'Mira Vale' })
-  const updated = await invoke('cards:get', mill.id)
-  assert.equal(updated.description, 'Run by [[Mira Vale]] — see [[Mira Vale|the miller]] and [[Miranda]].')
-  assert.equal(updated.dm_notes, '[[Mira Vale]] lies.')
-
-  await invoke('graph:link', mira.id, mill.id)
-  assert.deepEqual((await invoke('cards:get', mira.id)).linked_cards, [mill.id])
-  await invoke('graph:unlink', mill.id, mira.id)
-  assert.deepEqual((await invoke('cards:get', mira.id)).linked_cards, [])
-
-  await invoke('graph:savePositions', [{ card_id: mira.id, x: 10, y: -4 }, { card_id: 'no-such-card', x: 1, y: 1 }])
-  assert.deepEqual(await invoke('graph:positions'), [{ card_id: mira.id, x: 10, y: -4 }])
-  await invoke('cards:delete', mira.id)
-  assert.deepEqual(await invoke('graph:positions'), [], 'positions go with their card')
-})

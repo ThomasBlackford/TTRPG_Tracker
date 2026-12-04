@@ -2,6 +2,7 @@ import { ipcMain, nativeImage } from 'electron'
 import { statSync } from 'fs'
 import { getDb } from '../db'
 import { broadcastRaw, clearSticky } from '../server'
+import { mapImagePath } from './maps'
 
 // Shows the DM's current map on the players' own screens — the picture, the
 // fog the DM has left, and the visible tokens. The picture is sent once (and
@@ -13,6 +14,7 @@ interface MapRow {
   id: string
   name: string
   image_path: string | null
+  vault_path: string | null
   scale_pixels_per_unit: number
   grid_offset_x: number
   grid_offset_y: number
@@ -35,14 +37,15 @@ export function sharedMap(): string | null {
 }
 
 function loadImage(map: MapRow): { dataUrl: string; width: number; height: number; origW: number; origH: number } | null {
-  if (!map.image_path) return null
+  const path = mapImagePath(map)
+  if (!path) return null
   let mtime = 0
-  try { mtime = statSync(map.image_path).mtimeMs } catch { return null }
+  try { mtime = statSync(path).mtimeMs } catch { return null }
   const key = `${map.id}:${mtime}`
   const hit = imageCache.get(key)
   if (hit) return hit
   try {
-    let img = nativeImage.createFromPath(map.image_path)
+    let img = nativeImage.createFromPath(path)
     if (img.isEmpty()) return null
     const { width, height } = img.getSize()
     const longest = Math.max(width, height)

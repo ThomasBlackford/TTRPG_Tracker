@@ -1,19 +1,36 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron'
 
 const api = {
-  cards: {
-    list: (filter?: { type?: string }) => ipcRenderer.invoke('cards:list', filter),
-    get: (id: string) => ipcRenderer.invoke('cards:get', id),
-    getMany: (ids: string[]) => ipcRenderer.invoke('cards:getMany', ids),
-    getBacklinks: (cardId: string) => ipcRenderer.invoke('cards:getBacklinks', cardId),
-    getChildren: (parentId: string) => ipcRenderer.invoke('cards:getChildren', parentId),
-    save: (card: Record<string, unknown>) => ipcRenderer.invoke('cards:save', card),
-    delete: (id: string) => ipcRenderer.invoke('cards:delete', id)
+  vault: {
+    status: () => ipcRenderer.invoke('vault:status'),
+    index: () => ipcRenderer.invoke('vault:index'),
+    refresh: () => ipcRenderer.invoke('vault:refresh'),
+    choose: () => ipcRenderer.invoke('vault:choose'),
+    set: (path: string | null) => ipcRenderer.invoke('vault:set', path),
+    note: (path: string) => ipcRenderer.invoke('vault:note', path),
+    search: (q: string) => ipcRenderer.invoke('vault:search', q),
+    openQuestions: () => ipcRenderer.invoke('vault:openQuestions'),
+    openInObsidian: (path: string) => ipcRenderer.invoke('vault:openInObsidian', path),
+    revealFolder: () => ipcRenderer.invoke('vault:revealFolder'),
+    createMissingFolders: () => ipcRenderer.invoke('vault:createMissingFolders'),
+    uploadImage: (folder: string) => ipcRenderer.invoke('vault:uploadImage', folder),
+    oldData: () => ipcRenderer.invoke('vault:oldData'),
+    exportOld: () => ipcRenderer.invoke('vault:exportOld'),
+    onChanged: (cb: (version: number) => void) => {
+      const handler = (_e: IpcRendererEvent, v: number) => cb(v)
+      ipcRenderer.on('vault:changed', handler)
+      return () => ipcRenderer.removeListener('vault:changed', handler)
+    }
   },
   timeline: {
-    list: () => ipcRenderer.invoke('timeline:list'),
-    save: (event: Record<string, unknown>) => ipcRenderer.invoke('timeline:save', event),
-    delete: (id: string) => ipcRenderer.invoke('timeline:delete', id),
+    get: () => ipcRenderer.invoke('timeline:get'),
+    move: (path: string, x: number, y: number) => ipcRenderer.invoke('timeline:move', path, x, y),
+    setYear: (path: string, label: string) => ipcRenderer.invoke('timeline:setYear', path, label),
+    seen: (path: string) => ipcRenderer.invoke('timeline:seen', path),
+    reorder: (path: string, beforePath: string | null) => ipcRenderer.invoke('timeline:reorder', path, beforePath),
+    addAge: (data: unknown) => ipcRenderer.invoke('timeline:addAge', data),
+    updateAge: (id: string, changes: unknown) => ipcRenderer.invoke('timeline:updateAge', id, changes),
+    deleteAge: (id: string) => ipcRenderer.invoke('timeline:deleteAge', id)
   },
   party: {
     getMembers: () => ipcRenderer.invoke('party:getMembers'),
@@ -24,7 +41,9 @@ const api = {
     unlink: (id: string) => ipcRenderer.invoke('party:unlink', id),
     getReputation: (memberId: string) => ipcRenderer.invoke('party:getReputation', memberId),
     setReputation: (memberId: string, factionId: string, score: number) =>
-      ipcRenderer.invoke('party:setReputation', memberId, factionId, score)
+      ipcRenderer.invoke('party:setReputation', memberId, factionId, score),
+    hiddenFactions: () => ipcRenderer.invoke('party:hiddenFactions'),
+    setFactionHidden: (path: string, hidden: boolean) => ipcRenderer.invoke('party:setFactionHidden', path, hidden)
   },
   monsters: {
     list: () => ipcRenderer.invoke('monsters:list'),
@@ -49,7 +68,7 @@ const api = {
     list: (opts?: unknown) => ipcRenderer.invoke('log:list', opts),
     clear: () => ipcRenderer.invoke('log:clear'),
     text: (groupId?: string) => ipcRenderer.invoke('log:text', groupId),
-    toTimeline: (groupId: string) => ipcRenderer.invoke('log:toTimeline', groupId),
+    summary: (groupId: string) => ipcRenderer.invoke('log:summary', groupId),
     onAppend: (cb: (entry: unknown) => void) => {
       const handler = (_e: IpcRendererEvent, entry: unknown) => cb(entry)
       ipcRenderer.on('log:append', handler)
@@ -72,19 +91,11 @@ const api = {
       return () => ipcRenderer.removeListener('maps:tokensUpdate', handler)
     }
   },
-  graph: {
-    positions: () => ipcRenderer.invoke('graph:positions'),
-    savePositions: (list: unknown) => ipcRenderer.invoke('graph:savePositions', list),
-    reset: () => ipcRenderer.invoke('graph:reset'),
-    link: (fromId: string, toId: string) => ipcRenderer.invoke('graph:link', fromId, toId),
-    unlink: (aId: string, bId: string) => ipcRenderer.invoke('graph:unlink', aId, bId)
-  },
-  search: {
-    query: (q: string) => ipcRenderer.invoke('search:query', q)
-  },
   maps: {
     list: () => ipcRenderer.invoke('maps:list'),
     get: (id: string) => ipcRenderer.invoke('maps:get', id),
+    open: (vaultPath: string) => ipcRenderer.invoke('maps:open', vaultPath),
+    presentationOpen: () => ipcRenderer.invoke('maps:presentationOpen'),
     save: (map: Record<string, unknown>) => ipcRenderer.invoke('maps:save', map),
     delete: (id: string) => ipcRenderer.invoke('maps:delete', id),
     getPins: (mapId: string) => ipcRenderer.invoke('maps:getPins', mapId),
@@ -111,7 +122,7 @@ const api = {
     toggleFullscreen: () => ipcRenderer.invoke('maps:toggleFullscreen'),
     setFullscreen: (value: boolean) => ipcRenderer.invoke('maps:setFullscreen', value),
     // Handout
-    pushHandout: (imagePath: string) => ipcRenderer.invoke('maps:pushHandout', imagePath),
+    pushHandout: (data: string | { imagePath?: string; title?: string; text?: string }) => ipcRenderer.invoke('maps:pushHandout', data),
     clearHandout: () => ipcRenderer.invoke('maps:clearHandout'),
     // Scene
     setScene: (data: unknown) => ipcRenderer.invoke('maps:setScene', data),
@@ -162,8 +173,8 @@ const api = {
       ipcRenderer.on('maps:ambientVfxUpdate', handler)
       return () => ipcRenderer.removeListener('maps:ambientVfxUpdate', handler)
     },
-    onHandoutUpdate: (cb: (data: { imagePath: string } | null) => void) => {
-      const handler = (_e: IpcRendererEvent, data: { imagePath: string } | null) => cb(data)
+    onHandoutUpdate: (cb: (data: { imagePath?: string; title?: string; text?: string } | null) => void) => {
+      const handler = (_e: IpcRendererEvent, data: { imagePath?: string; title?: string; text?: string } | null) => cb(data)
       ipcRenderer.on('maps:handoutUpdate', handler)
       return () => ipcRenderer.removeListener('maps:handoutUpdate', handler)
     },

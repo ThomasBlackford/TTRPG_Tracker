@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react'
 import { X, Image, Link2Off } from 'lucide-react'
 import type { PartyMember } from '../../types'
 import { useUIStore } from '../../store/uiStore'
+import { useVaultStore } from '../../store/vaultStore'
+import { noteForCharacter } from '../../lib/vault'
+import { NotePicker } from '../notes/NotePicker'
 
 type StatKey = 'level' | 'hp_max' | 'hp_current' | 'ac' | 'init_mod' | 'passive_perception'
 
@@ -25,6 +28,8 @@ export function MemberForm({ onSaved }: { onSaved: (m: PartyMember) => void }) {
   const [stats, setStats] = useState(blankStats)
   const [active, setActive] = useState(true)
   const [avatarPath, setAvatarPath] = useState<string | null>(null)
+  const [notePath, setNotePath] = useState<string | null>(null)
+  const { index } = useVaultStore()
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -38,6 +43,7 @@ export function MemberForm({ onSaved }: { onSaved: (m: PartyMember) => void }) {
       setCharClass(found.char_class)
       setActive(found.active)
       setAvatarPath(found.avatar_path)
+      setNotePath(found.note_path ?? null)
       const next = blankStats()
       for (const { key } of STATS) next[key] = found[key] != null ? String(found[key]) : ''
       setStats(next)
@@ -62,6 +68,7 @@ export function MemberForm({ onSaved }: { onSaved: (m: PartyMember) => void }) {
         name: name.trim(),
         player_name: playerName.trim(),
         avatar_path: avatarPath,
+        note_path: notePath,
         char_class: charClass.trim(),
         hp_max: num(stats.hp_max),
         hp_current: num(stats.hp_current),
@@ -132,6 +139,20 @@ export function MemberForm({ onSaved }: { onSaved: (m: PartyMember) => void }) {
               </div>
             ))}
           </div>
+
+          {index && (
+            <div>
+              <label className="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider font-medium">Character note</label>
+              <NotePicker value={notePath} prefer={['pcs']} placeholder="Pick their note from Player Characters" onChange={(p) => setNotePath(p)} />
+              {!notePath && (
+                <p className="text-[11px] text-slate-600 mt-1">
+                  {noteForCharacter(index, name, null)
+                    ? <>Matched by name: <span className="text-slate-400">{noteForCharacter(index, name, null)!.name}</span></>
+                    : 'Leave empty to match a Player Characters note with the same name.'}
+                </p>
+              )}
+            </div>
+          )}
 
           <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
             <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />

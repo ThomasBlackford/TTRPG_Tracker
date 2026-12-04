@@ -1,30 +1,74 @@
-export type CardType = 'npc' | 'item' | 'location' | 'lore' | 'faction'
+// ── The linked Obsidian vault (see src/main/vault) ──────────────────────────
+export type { VaultIndex, VaultNote, VaultImage, VaultSection, VaultProblem, NoteSection } from '../../../main/vault/types'
+export type { SectionKey, MapKind, Heading } from '../../../main/vault/parse'
+import type { VaultNote, VaultSection, VaultProblem, NoteSection } from '../../../main/vault/types'
+import type { SectionKey, MapKind, Heading } from '../../../main/vault/parse'
 
-export interface Card {
-  id: string
-  type: CardType
-  name: string
-  description: string
-  image_path: string | null
-  tags: string[]
-  fields: Record<string, unknown>
-  is_public: number
-  linked_cards: string[]
-  parent_id: string | null
-  dm_notes: string
-  created_at: string
-  updated_at: string
+export interface VaultStatus {
+  root: string | null
+  ok: boolean
+  error: string
+  version: number
+  sections: VaultSection[]
+  problems: VaultProblem[]
+  missing: SectionKey[]
+  obsidianVault: string | null
 }
 
-export interface TimelineEvent {
+export interface NoteContent {
+  path: string
+  meta: VaultNote | null
+  frontmatter: Record<string, string | string[]>
+  body: string
+  headings: Heading[]
+  backlinks: { path: string; name: string; section: NoteSection }[]
+}
+
+export interface NoteSearchHit {
+  path: string
+  name: string
+  section: NoteSection
+  snippet: string
+  score: number
+}
+
+export interface OpenQuestionNote {
+  path: string
+  name: string
+  section: NoteSection
+  groups: { heading: string; items: string[] }[]
+}
+
+export interface TimelineEventPoint {
+  path: string
+  name: string
+  summary: string
+  tags: string[]
+  image: string | null
+  x: number
+  y: number
+  year: string
+  isNew: boolean
+}
+
+export interface TimelineAge {
   id: string
-  title: string
-  description: string
-  day_number: number | null
-  date_display: string
-  linked_cards: string[]
-  created_at: string
-  updated_at: string
+  name: string
+  color: string
+  startPath: string | null
+}
+
+export interface TimelineData {
+  events: TimelineEventPoint[]
+  ages: TimelineAge[]
+  vault: boolean
+  error?: string
+}
+
+export interface HandoutPayload {
+  imagePath?: string
+  title?: string
+  text?: string
 }
 
 export interface Resource {
@@ -55,29 +99,14 @@ export interface PartyMember {
   char_class: string
   passive_perception: number | null
   active: boolean // false = benched, not brought into new fights
+  note_path: string | null // hand-picked note in the vault (otherwise matched by name)
 }
 
 export interface Reputation {
   party_member_id: string
-  faction_id: string
+  faction_id: string // the faction note's path in the vault
   faction_name: string
   score: number
-}
-
-export type SearchResultKind = 'card'
-
-// Cards carry their full original shape (type/tags/is_public all matter for
-// the existing card-search UI); sessions and threads are lighter-weight —
-// just enough to show a result row and jump to the right place.
-export interface SearchResult {
-  kind: SearchResultKind
-  id: string
-  name: string
-  description: string
-  type?: CardType
-  image_path?: string | null
-  tags?: string[]
-  is_public?: number
 }
 
 export interface MapData {
@@ -91,6 +120,9 @@ export interface MapData {
   grid_offset_y: number           // grid y offset in natural image pixels
   created_at: string
   updated_at: string
+  vault_path: string | null // the picture in the vault; null for maps uploaded before vaults
+  kind: MapKind
+  missing: boolean // the picture is gone from the vault
 }
 
 export interface MapPin {
@@ -100,6 +132,7 @@ export interface MapPin {
   y: number
   label: string
   card_id: string | null
+  note_path: string | null
   child_map_id: string | null
   color: string
   created_at: string
@@ -187,7 +220,7 @@ export type VfxPending =
   | { kind: 'zone'; type: ZoneType; center: { x: number; y: number } | null }
   | null
 
-export type Page = 'library' | 'party' | 'maps' | 'encounter' | 'timeline' | 'loot' | 'homebrew' | 'log'
+export type Page = 'notes' | 'party' | 'maps' | 'encounter' | 'timeline' | 'loot' | 'homebrew' | 'log'
 
 export type Condition =
   'Blinded' | 'Charmed' | 'Deafened' | 'Exhausted' | 'Frightened' |

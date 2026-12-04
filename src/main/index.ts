@@ -3,9 +3,9 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initDb } from './db'
 import { setMainWin, getMainWin } from './mainWindow'
-import { registerCardHandlers } from './ipc/cards'
 import { registerPartyHandlers } from './ipc/party'
-import { registerSearchHandlers } from './ipc/search'
+import { initVault, closeVault, registerVaultHandlers } from './vault'
+import { registerExportHandlers } from './vault/exportOld'
 import { registerMapHandlers } from './ipc/maps'
 import { registerTokenHandlers } from './ipc/tokens'
 import { registerEncounterHandlers } from './ipc/encounter'
@@ -89,9 +89,9 @@ if (!gotLock) {
 
     initDb(app.getPath('userData'))
 
-    registerCardHandlers()
+    registerVaultHandlers()
+    registerExportHandlers()
     registerPartyHandlers()
-    registerSearchHandlers()
     registerMapHandlers()
     registerTokenHandlers()
     registerEncounterHandlers()
@@ -102,6 +102,7 @@ if (!gotLock) {
     registerLibraryHandlers()
     registerMapShareHandlers()
     void runAutoBackup()
+    initVault()
 
     createWindow()
 
@@ -116,6 +117,7 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => {
     stopServer()
+    closeVault()
     if (process.platform !== 'darwin') app.quit()
   })
 }

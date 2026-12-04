@@ -178,10 +178,14 @@ export function EncounterPage() {
     flash(res.entries > 0 ? 'Saved to your prepared encounters.' : 'There were no monsters to save.')
   }
 
-  async function handleToTimeline() {
+  // LoreKeeper doesn't write notes — the summary goes on the clipboard, ready
+  // to paste into a session note in Obsidian.
+  async function handleCopySummary() {
     const { title, body } = await window.api.encounter.summary()
-    await window.api.timeline.save({ title, description: body })
-    flash('Fight summary added to the Timeline.')
+    await navigator.clipboard.writeText(`## ${title}
+
+${body}`)
+    flash('Fight summary copied, ready to paste into your notes.')
   }
 
   // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) — but not while typing in a field.
@@ -517,11 +521,11 @@ export function EncounterPage() {
               )
             )}
             <button
-              onClick={handleToTimeline}
+              onClick={handleCopySummary}
               className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] uppercase tracking-wider border border-border text-slate-500 hover:text-white hover:border-slate-500 transition-colors"
-              title="Write this fight's highlights onto the Timeline"
+              title="Copy this fight's highlights to paste into a session note"
             >
-              Add fight to Timeline
+              Copy fight summary
             </button>
           </div>
 

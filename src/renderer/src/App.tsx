@@ -1,4 +1,7 @@
+import { useEffect } from 'react'
 import { useUIStore } from './store/uiStore'
+import { startVaultSync } from './store/vaultStore'
+import { NoteDrawer } from './components/notes/NoteDrawer'
 import { ConfirmHost } from './components/layout/ConfirmHost'
 import { useSettings } from './contexts/SettingsContext'
 import { Sidebar } from './components/layout/Sidebar'
@@ -6,7 +9,7 @@ import { GlobalSearch } from './components/layout/GlobalSearch'
 import { SettingsButton } from './components/layout/SettingsButton'
 import { UpdateBanner } from './components/layout/UpdateBanner'
 import { SecretMessagesWidget } from './components/party/SecretMessagesWidget'
-import { LibraryPage } from './pages/LibraryPage'
+import { NotesPage } from './pages/NotesPage'
 import { PartyPage } from './pages/PartyPage'
 import { MapPage } from './pages/MapPage'
 import { EncounterPage } from './pages/EncounterPage'
@@ -18,10 +21,11 @@ import { LogPage } from './pages/LogPage'
 export function App() {
   const { currentPage } = useUIStore()
   const { sidebar } = useSettings()
+  useEffect(() => startVaultSync(), [])
 
   const main = (
     <main className="flex-1 flex overflow-hidden">
-      {currentPage === 'library'  && <LibraryPage />}
+      {currentPage === 'notes'    && <NotesPage />}
       {currentPage === 'party'    && <PartyPage />}
       {currentPage === 'maps'     && <MapPage />}
       {currentPage === 'encounter' && <EncounterPage />}
@@ -47,6 +51,7 @@ export function App() {
         </>
       )}
       <GlobalSearch />
+      <NoteDrawer />
       <ConfirmHost />
       <SecretMessagesWidget />
       <SettingsButton />

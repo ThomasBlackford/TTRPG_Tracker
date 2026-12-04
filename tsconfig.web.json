@@ -17,5 +17,5 @@
       "@renderer/*": ["src/renderer/src/*"]
     }
   },
-  "include": ["src/renderer/src/**/*"]
+  "include": ["src/renderer/src/**/*", "src/main/vault/parse.ts", "src/main/vault/types.ts"]
 }

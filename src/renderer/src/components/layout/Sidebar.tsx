@@ -8,7 +8,7 @@ const navItems: { page: Page; label: string; icon: React.ReactNode }[] = [
   { page: 'party',     label: 'Party',     icon: <Users size={17} /> },
   { page: 'encounter', label: 'Encounter', icon: <Swords size={17} /> },
   { page: 'maps',      label: 'Maps',      icon: <Map size={17} /> },
-  { page: 'library',   label: 'Library',   icon: <BookOpen size={17} /> },
+  { page: 'notes',     label: 'Notes',     icon: <BookOpen size={17} /> },
   { page: 'timeline',  label: 'Timeline',  icon: <CalendarDays size={17} /> },
   { page: 'loot',      label: 'Loot',      icon: <Gem size={17} /> },
   { page: 'homebrew',  label: 'Homebrew',  icon: <FlaskConical size={17} /> },
@@ -41,7 +41,7 @@ export function Sidebar() {
                    text-slate-500 hover:text-slate-200 hover:border-amber-500/50 transition-colors text-xs"
       >
         <Search size={13} />
-        <span>Search library</span>
+        <span>Search notes</span>
         <kbd className="ml-auto text-[10px] text-slate-600 font-mono">Ctrl K</kbd>
       </button>
 

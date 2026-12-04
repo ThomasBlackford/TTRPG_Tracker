@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect, useCallback } from 'react'
-import type { MapData, FogState, SpotlightState, EncounterState, SceneData, Combatant, VfxEvent, AmbientVfxState, RayEvent, ZoneMarker, MapToken } from '../types'
+import type { HandoutPayload, MapData, FogState, SpotlightState, EncounterState, SceneData, Combatant, VfxEvent, AmbientVfxState, RayEvent, ZoneMarker, MapToken } from '../types'
 import { DEFAULT_AMBIENT_VFX } from '../types'
 import { FogCanvas } from '../components/maps/FogCanvas'
 import { FogSvgFilter } from '../components/maps/FogSvgFilter'
@@ -13,6 +13,7 @@ import { TokenMarker, tokenDiameter } from '../components/maps/TokenMarker'
 import { RainLoop, StormLoop } from '../components/maps/AmbientVfxOverlay'
 import { ConditionBadge } from '../components/encounter/ConditionBadge'
 import { Skull } from 'lucide-react'
+import { fileUrl } from '../lib/vault'
 
 interface Props {
   initialMapId: string
@@ -42,7 +43,7 @@ export function PresentationPage({ initialMapId }: Props) {
   const [natDims, setNatDims] = useState({ w: 0, h: 0 })
 
   const [encounter, setEncounter] = useState<EncounterState | null>(null)
-  const [handout, setHandout] = useState<{ imagePath: string } | null>(null)
+  const [handout, setHandout] = useState<HandoutPayload | null>(null)
   const [scene, setScene] = useState<SceneData | null>(null)
   const [effects, setEffects] = useState<VfxEvent[]>([])
   const [shaking, setShaking] = useState(false)
@@ -414,12 +415,19 @@ export function PresentationPage({ initialMapId }: Props) {
           className="absolute inset-0 flex items-center justify-center bg-black z-50"
           style={{ transition: 'opacity 150ms ease' }}
         >
-          <img
-            src={`file:///${handout.imagePath.replace(/\\/g, '/')}`}
-            alt="Handout"
-            className="max-w-full max-h-full object-contain"
-            draggable={false}
-          />
+          {handout.imagePath ? (
+            <img
+              src={fileUrl(handout.imagePath)}
+              alt="Handout"
+              className="max-w-full max-h-full object-contain"
+              draggable={false}
+            />
+          ) : (
+            <div className="max-w-4xl w-full px-16 py-12 border border-amber-500/30 bg-[#0d0b09]">
+              {handout.title && <p className="font-display text-3xl text-amber-200 mb-6 tracking-wide">{handout.title}</p>}
+              <p className="text-2xl leading-relaxed text-slate-100 whitespace-pre-wrap font-serif">{handout.text}</p>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -5,7 +5,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { getDb } from '../db'
 import { buildHomebrewFile, cleanItem, parseHomebrew } from '../homebrewCore'
 import type { HomebrewItem, HomebrewMonster } from '../homebrewCore'
-import { clearLog, listLog, logEvent, renderLog, summarizeFight } from '../sessionLog'
+import { clearLog, listLog, renderLog, summarizeFight } from '../sessionLog'
 
 // Homebrew items, saved encounters, the homebrew share file, and the session
 // log's own handlers. (Monster templates live with the encounter handlers.)
@@ -195,19 +195,11 @@ export function registerLibraryHandlers(): void {
   ipcMain.handle('log:clear', () => { clearLog() })
   ipcMain.handle('log:text', (_e, groupId?: string) => renderLog(listLog(groupId != null ? { groupId, limit: 5000 } : { limit: 5000 })))
 
-  // Turns a fight (or, with no id, the current one) into a Timeline entry.
-  ipcMain.handle('log:toTimeline', (_e, groupId: string) => {
+  // A fight's highlights as Markdown, for the DM to paste into a session note.
+  ipcMain.handle('log:summary', (_e, groupId: string) => {
     const entries = listLog({ groupId, limit: 5000 })
     if (entries.length === 0) return { ok: false, error: 'Nothing was logged for that fight.' }
     const { title, body } = summarizeFight(entries)
-    const db = getDb()
-    const now = new Date().toISOString()
-    const day = (db.prepare('SELECT MAX(day_number) AS d FROM timeline_events').get() as { d: number | null }).d
-    const id = uuidv4()
-    db.prepare(
-      'INSERT INTO timeline_events (id, title, description, day_number, date_display, linked_cards, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)'
-    ).run(id, title, body, day ?? null, new Date(entries[0].at).toLocaleDateString(), '[]', now, now)
-    logEvent('table', `Saved "${title}" to the Timeline.`)
-    return { ok: true, id, title }
+    return { ok: true, title, body }
   })
 }

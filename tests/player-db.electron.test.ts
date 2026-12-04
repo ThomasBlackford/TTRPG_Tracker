@@ -48,8 +48,9 @@ test('upgrading from schema v9 keeps the existing character', async () => {
   d.prepare('UPDATE schema_version SET version = 9').run()
   closeDb()
   initDb(dir)
-  assert.equal((getDb().prepare('SELECT version FROM schema_version').get() as { version: number }).version, 10)
+  assert.equal((getDb().prepare('SELECT version FROM schema_version').get() as { version: number }).version, 11)
   assert.ok(cols('character').has('portrait_path'))
+  assert.ok(cols('handouts').has('image_data_url'))
   const c = await invoke('character:get')
   assert.equal(c.name, 'Thorn')
   assert.equal(c.level, 4)
@@ -173,6 +174,15 @@ test('non-state commands (roll request, turn, handout) are acknowledged without 
   const after = await invoke('character:get')
   assert.deepEqual(after.hp_current, before.hp_current)
   assert.deepEqual(after.inventory.length, before.inventory.length)
+})
+
+test('handouts are kept so the player can reread them, and can be deleted', async () => {
+  const list = (await invoke('handouts:list')) as { id: string; title: string; text: string }[]
+  const note = list.find((h) => h.title === 'A note')
+  assert.ok(note, 'the handout from the DM was saved')
+  assert.equal(note!.text, 'Meet at dawn.')
+  await invoke('handouts:delete', note!.id)
+  assert.ok(!((await invoke('handouts:list')) as { id: string }[]).some((h) => h.id === note!.id))
 })
 
 test('the saved join code and address are what the silent reconnect uses', async () => {

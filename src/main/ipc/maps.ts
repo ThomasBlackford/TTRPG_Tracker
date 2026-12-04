@@ -5,6 +5,8 @@ import { v4 as uuidv4 } from 'uuid'
 import { copyFileSync, mkdirSync, existsSync, unlinkSync } from 'fs'
 import { join, basename, resolve, sep } from 'path'
 import { noteFog } from './mapShare'
+import { getVaultIndex, vaultAbs } from '../vault'
+import type { MapKind } from '../vault/parse'
 
 function getImagesDir(): string {
   return join(app.getPath('userData'), 'images')
@@ -29,8 +31,54 @@ interface MapRow {
   scale_pixels_per_unit: number; scale_feet_per_unit: number
   grid_offset_x: number; grid_offset_y: number
   created_at: string; updated_at: string
+  vault_path: string | null
 }
-interface PinRow  { id: string; map_id: string; x: number; y: number; label: string; card_id: string | null; child_map_id: string | null; color: string; created_at: string }
+interface PinRow  { id: string; map_id: string; x: number; y: number; label: string; card_id: string | null; note_path: string | null; child_map_id: string | null; color: string; created_at: string }
+
+// The picture to show for a map: its file in the vault when it has one,
+// otherwise a picture uploaded to LoreKeeper before vaults existed.
+export function mapImagePath(row: { image_path: string | null; vault_path: string | null }): string | null {
+  if (row.vault_path) {
+    const abs = vaultAbs(row.vault_path)
+    if (abs && existsSync(abs)) return abs
+  }
+  return row.image_path && existsSync(row.image_path) ? row.image_path : null
+}
+
+function mapKindOf(row: MapRow): MapKind {
+  if (!row.vault_path) return 'other'
+  return getVaultIndex()?.images.find((i) => i.path === row.vault_path)?.mapKind ?? 'other'
+}
+
+// What the renderer sees: the resolved picture, the kind of map, and whether
+// its file has gone missing from the vault.
+function toMap(row: MapRow) {
+  const image = mapImagePath(row)
+  return {
+    ...row,
+    image_path: image,
+    kind: mapKindOf(row),
+    missing: !!row.vault_path && !image
+  }
+}
+
+function getRow(id: string): MapRow | undefined {
+  return getDb().prepare('SELECT * FROM maps WHERE id = ?').get(id) as MapRow | undefined
+}
+
+// The map for a picture in the vault, created the first time it's opened.
+export function ensureVaultMap(vaultPath: string): MapRow {
+  const db = getDb()
+  const existing = db.prepare('SELECT * FROM maps WHERE vault_path = ?').get(vaultPath) as MapRow | undefined
+  if (existing) return existing
+  const id = uuidv4()
+  const now = new Date().toISOString()
+  const name = (vaultPath.split('/').pop() ?? vaultPath).replace(/\.[^.]+$/, '')
+  db.prepare(`INSERT INTO maps (id, name, image_path, description, scale_pixels_per_unit, scale_feet_per_unit,
+    grid_offset_x, grid_offset_y, created_at, updated_at, vault_path) VALUES (?, ?, NULL, '', 50, 5, 0, 0, ?, ?, ?)`)
+    .run(id, name, now, now, vaultPath)
+  return getRow(id)!
+}
 interface FogRow  { map_id: string; grid_cols: number; grid_rows: number; cells: string; updated_at: string }
 
 let presentationWin: BrowserWindow | null = null
@@ -45,20 +93,24 @@ function pushToPlayer(channel: string, data: unknown) {
 
 export function registerMapHandlers(): void {
   ipcMain.handle('maps:list', () =>
-    getDb().prepare('SELECT * FROM maps ORDER BY name COLLATE NOCASE').all() as MapRow[]
+    (getDb().prepare('SELECT * FROM maps ORDER BY name COLLATE NOCASE').all() as MapRow[]).map(toMap)
   )
 
-  ipcMain.handle('maps:get', (_e, id: string) =>
-    getDb().prepare('SELECT * FROM maps WHERE id = ?').get(id) as MapRow | undefined ?? null
-  )
+  ipcMain.handle('maps:get', (_e, id: string) => {
+    const row = getRow(id)
+    return row ? toMap(row) : null
+  })
+
+  ipcMain.handle('maps:open', (_e, vaultPath: string) => toMap(ensureVaultMap(vaultPath)))
 
   ipcMain.handle('maps:save', (_e, map: Record<string, unknown>) => {
     const db = getDb()
     const now = new Date().toISOString()
     const id = (map.id as string) || uuidv4()
-    const existing = db.prepare('SELECT id, image_path FROM maps WHERE id = ?').get(id) as
-      { id: string; image_path: string | null } | undefined
-    const newImagePath = (map.image_path as string | null) ?? null
+    const existing = db.prepare('SELECT id, image_path, vault_path FROM maps WHERE id = ?').get(id) as
+      { id: string; image_path: string | null; vault_path: string | null } | undefined
+    // A vault map's picture is its file; the stored path stays as it was.
+    const newImagePath = existing?.vault_path ? existing.image_path : (map.image_path as string | null) ?? null
 
     if (existing) {
       db.prepare(`UPDATE maps SET name=?, image_path=?, description=?,
@@ -84,7 +136,7 @@ export function registerMapHandlers(): void {
           now, now
         )
     }
-    return db.prepare('SELECT * FROM maps WHERE id = ?').get(id) as MapRow
+    return toMap(getRow(id)!)
   })
 
   ipcMain.handle('maps:delete', (_e, id: string) => {
@@ -106,11 +158,11 @@ export function registerMapHandlers(): void {
     const existing = db.prepare('SELECT id FROM map_pins WHERE id = ?').get(id)
 
     if (existing) {
-      db.prepare('UPDATE map_pins SET x=?, y=?, label=?, card_id=?, child_map_id=?, color=? WHERE id=?')
-        .run(pin.x, pin.y, pin.label ?? '', pin.card_id ?? null, pin.child_map_id ?? null, pin.color ?? '#c9a84c', id)
+      db.prepare('UPDATE map_pins SET x=?, y=?, label=?, note_path=?, child_map_id=?, color=? WHERE id=?')
+        .run(pin.x, pin.y, pin.label ?? '', pin.note_path ?? null, pin.child_map_id ?? null, pin.color ?? '#c9a84c', id)
     } else {
-      db.prepare('INSERT INTO map_pins (id, map_id, x, y, label, card_id, child_map_id, color, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-        .run(id, pin.map_id, pin.x ?? 0.5, pin.y ?? 0.5, pin.label ?? '', pin.card_id ?? null, pin.child_map_id ?? null, pin.color ?? '#c9a84c', now)
+      db.prepare('INSERT INTO map_pins (id, map_id, x, y, label, note_path, child_map_id, color, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(id, pin.map_id, pin.x ?? 0.5, pin.y ?? 0.5, pin.label ?? '', pin.note_path ?? null, pin.child_map_id ?? null, pin.color ?? '#c9a84c', now)
     }
     return db.prepare('SELECT * FROM map_pins WHERE id = ?').get(id) as PinRow
   })
@@ -263,9 +315,16 @@ export function registerMapHandlers(): void {
     }
   })
 
-  ipcMain.handle('maps:pushHandout', (_e, imagePath: string) => {
-    pushToPlayer('maps:handoutUpdate', { imagePath })
+  // A picture, or text the DM highlighted in a note. Returns whether a TV
+  // window was open to show it.
+  ipcMain.handle('maps:pushHandout', (_e, data: string | { imagePath?: string; title?: string; text?: string }) => {
+    const payload = typeof data === 'string' ? { imagePath: data } : data
+    const open = !!presentationWin && !presentationWin.isDestroyed()
+    pushToPlayer('maps:handoutUpdate', payload)
+    return { shown: open }
   })
+
+  ipcMain.handle('maps:presentationOpen', () => !!presentationWin && !presentationWin.isDestroyed())
 
   ipcMain.handle('maps:clearHandout', () => {
     pushToPlayer('maps:handoutUpdate', null)

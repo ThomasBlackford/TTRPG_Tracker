@@ -41,6 +41,7 @@ Start **Player Sync** on the Party page and players connect with the address and
 - Players are pinged when it's their turn and when they're up next
 
 ### Maps
+- Maps come from your vault's `Assets/Maps` folders: **World, Regions and Cities** maps get pins that open notes (Locations first) or smaller maps; **Battle** maps get tokens and fog. Upload a picture and it is copied into the vault folder you're browsing
 - Fog of war, ruler, grid, spotlight and a large library of animated effects for the player-facing display
 - **Creature tokens** that follow the initiative order (the current turn glows), drag to move, hide to stage an ambush, one click to place the whole encounter
 - **Stylized effects** for the player display — eleven bursts (fireball, frost, poison, heal, lightning, impact, rage, counterspell, radiant, necrotic, critical hit), four rays, eight lingering zones and rain/storm weather. Hand-drawn look: flat-shaded, inked shapes with snappy timing, hit-frames and screen shake. They scale with map zoom and are drawn procedurally on canvas (no image or video assets)
@@ -48,13 +49,19 @@ Start **Player Sync** on the Party page and players connect with the address and
 ### Loot, homebrew and the log
 - **Loot** page: roll individual or hoard treasure by challenge rating (coins, gems, art objects and magic items, in the spirit of the DMG tables), mix in your own homebrew items, then split the coins and hand items straight to players' sheets
 - **Homebrew** page: an editor for your own monsters (full stat block, legendary actions, recharges, lair) and magic items, with **import / export** as a JSON file to trade with other DMs
-- **Session log**: hits (and who dealt them), defeats, conditions, rolls, turns, boss actions, rewards and who joined or left are recorded automatically, grouped by fight. Copy a fight as text, or send its highlights to the Timeline
+- **Session log**: hits (and who dealt them), defeats, conditions, rolls, turns, boss actions, rewards and who joined or left are recorded automatically, grouped by fight. Copy a fight, or a summary of it, as text to paste into your session notes
 
-### Library & timeline
-Cards for NPCs, items, locations, lore and factions (full-text search with `Ctrl+K`), with Obsidian-style `[[links]]` in their text and a **graph view**: every note a dot, every link a line, drag to arrange, shift-drag to link, filter by type or look at one note's neighbourhood. Plus per-member faction reputation and a campaign timeline. Cards and images can be pushed to the player display as scenes and handouts.
+### Notes (your Obsidian vault)
+LoreKeeper reads your campaign notes live from an **Obsidian vault** — you write in Obsidian, LoreKeeper never edits a note. Point it at the folder holding the numbered folders (`00 Sessions`, `01 Items`, `02 NPCs`, `03 Player Characters`, `04 Locations`, `05 Factions`, `06 Lore`, `07 Assets`, `08 Handouts`, `09 GM Only`, `10 Events`); the setup guide (ⓘ on the Notes page) shows what's found and can create what's missing. See [docs/vault-integration.md](docs/vault-integration.md).
+- Each folder is a section, its subfolders are tabs, tags are filters; notes render with `[[links]]`, embeds, callouts and tables, plus backlinks, an outline and **Open in Obsidian**
+- `Ctrl+K` searches every note from any page; pinned notes sit beside you during play; an **Open questions** view gathers every `## Open…` list for session prep
+- **Only what you highlight** can go to the TV or the players' phones — never a whole note — and anything under a "GM only" heading, in `09 GM Only` or tagged `#gm-only` asks first. Pictures each get their own TV / players buttons
+- NPC notes have **Add to combat** (name and picture, optionally a statblock); Player Characters notes link to the party roster; every Factions note is a reputation track
+- **Timeline**: every `10 Events` note is a point you can drag anywhere, with a year label and a Queue tab to reorder; group them into named, coloured **ages** that show as bands when zoomed out
+- Renames and moves in the vault are followed automatically. **Export to Obsidian** turns data from older versions (cards, timeline, uploaded maps) into notes, once
 
 ### Backup & restore
-**Settings → Back up now** writes the whole campaign — data and every image — to one `.lkbackup` file, and **Restore** brings it back on any PC. A daily snapshot is also taken automatically (the last ten are kept).
+**Settings → Back up now** writes everything LoreKeeper keeps itself — party, fights, pins, fog, timeline layout and uploaded images — to one `.lkbackup` file (your vault isn't included; keep it in git or a synced folder), and **Restore** brings it back on any PC. A daily snapshot is also taken automatically (the last ten are kept).
 
 ---
 
@@ -68,6 +75,7 @@ Cards for NPCs, items, locations, lore and factions (full-text search with `Ctrl
 - Initiative goes straight to the DM's tracker: roll it in the app, or type the total from your own dice (any roll the DM asks for can be typed in too)
 - Built-in library of SRD spells, weapons, armor and gear to add from instead of typing
 - XP tracking with a level-up button; platinum, gold, electrum, silver and copper
+- **Handouts** the DM sends are kept in a list to reread any time
 - Back up or move your character to another PC from Settings
 
 ---
@@ -115,7 +123,8 @@ npm run fx:preview   # contact-sheet viewer for the visual effects (see tools/fx
 - the backup container (round-trip, truncation, hostile file names)
 - the **real DM server against the real player sync client** — join codes, DM commands, roll results, reconnects, junk frames, a busy port
 - every visual effect, scrubbed through its whole lifetime on a validating fake canvas (no NaN coordinates, negative radii, unbalanced save/restore or leaked blend modes)
-- note links and the graph layout, and the offline roster, initiative, turn order, area damage and hidden creatures
+- reading a vault (sections by number, tags, links resolved like Obsidian, duplicates, note pictures, rename detection) and, against the real IPC handlers, the timeline and its ages, vault maps and pins following moved files, faction reputation and the one-time export
+- the offline roster, initiative, turn order, area damage and hidden creatures
 - the treasure generator and the homebrew file format (valid tables, fair coin splits, round-trips)
 - boss-fight tracking, undo/redo, concentration, saved encounters, the session log and player-rolled initiative, against the real IPC handlers
 - the real IPC handlers and SQLite migrations, run inside Electron's own Node runtime (the native database module is built for Electron)
@@ -128,7 +137,8 @@ npm run fx:preview   # contact-sheet viewer for the visual effects (see tools/fx
 src/                      DM app
 ├── main/                 Electron main process
 │   ├── db/               schema + migrations
-│   ├── ipc/              handlers: cards, party, encounter, maps, tokens, sync, backup…
+│   ├── ipc/              handlers: party, encounter, maps, timeline, tokens, sync, backup…
+│   ├── vault/            reads the Obsidian vault: scan, parse, watch, export of old data
 │   └── server/           the LAN sync server (join code, commands, roster)
 ├── preload/              typed contextBridge API
 └── renderer/             React UI

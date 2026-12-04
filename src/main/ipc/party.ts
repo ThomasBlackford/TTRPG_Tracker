@@ -1,6 +1,8 @@
 import { ipcMain } from 'electron'
 import { getDb } from '../db'
 import { v4 as uuidv4 } from 'uuid'
+import { getVaultIndex } from '../vault'
+import { naturalCompare } from '../vault/parse'
 
 interface MemberRow {
   id: string
@@ -20,6 +22,7 @@ interface MemberRow {
   char_class: string
   passive_perception: number | null
   active: number
+  note_path: string | null
 }
 
 function rowToMember(row: MemberRow) {
@@ -131,6 +134,10 @@ export function registerPartyHandlers(): void {
         : raw == null || raw === '' ? null : Math.floor(Number(raw))
       db.prepare(`UPDATE party_members SET ${key}=? WHERE id=?`).run(value, id)
     }
+    // A hand-picked note for this character (otherwise matched by name).
+    if ('note_path' in member) {
+      db.prepare('UPDATE party_members SET note_path=? WHERE id=?').run((member.note_path as string | null) || null, id)
+    }
     // A newly added member with a max but no current HP starts at full.
     db.prepare('UPDATE party_members SET hp_current = hp_max WHERE id=? AND hp_current IS NULL').run(id)
 
@@ -154,22 +161,35 @@ export function registerPartyHandlers(): void {
       .run(JSON.stringify(resources), id)
   })
 
+  // Every note in the vault's Factions folder (subfolders too) is a faction,
+  // apart from the ones the DM hid. faction_id is the note's path.
   ipcMain.handle('party:getReputation', (_e, memberId: string) => {
-    return getDb().prepare(`
-      SELECT c.id as faction_id, c.name as faction_name,
-             COALESCE(r.score, 0) as score,
-             ? as party_member_id
-      FROM cards c
-      LEFT JOIN reputation r ON r.faction_id = c.id AND r.party_member_id = ?
-      WHERE c.type = 'faction'
-      ORDER BY c.name COLLATE NOCASE
-    `).all(memberId, memberId)
+    const db = getDb()
+    const hidden = new Set((db.prepare('SELECT note_path FROM faction_hidden').all() as { note_path: string }[]).map((r) => r.note_path))
+    const scores = new Map(
+      (db.prepare('SELECT note_path, score FROM faction_rep WHERE party_member_id = ?').all(memberId) as { note_path: string; score: number }[])
+        .map((r) => [r.note_path, r.score])
+    )
+    return (getVaultIndex()?.notes ?? [])
+      .filter((n) => n.section === 'factions' && !hidden.has(n.path))
+      .sort((a, b) => naturalCompare(a.name, b.name))
+      .map((n) => ({ party_member_id: memberId, faction_id: n.path, faction_name: n.name, score: scores.get(n.path) ?? 0 }))
   })
 
-  ipcMain.handle('party:setReputation', (_e, memberId: string, factionId: string, score: number) => {
+  ipcMain.handle('party:setReputation', (_e, memberId: string, notePath: string, score: number) => {
     getDb().prepare(`
-      INSERT INTO reputation (party_member_id, faction_id, score) VALUES (?, ?, ?)
-      ON CONFLICT(party_member_id, faction_id) DO UPDATE SET score=excluded.score
-    `).run(memberId, factionId, Math.min(100, Math.max(-100, score)))
+      INSERT INTO faction_rep (party_member_id, note_path, score) VALUES (?, ?, ?)
+      ON CONFLICT(party_member_id, note_path) DO UPDATE SET score=excluded.score
+    `).run(memberId, notePath, Math.min(100, Math.max(-100, score)))
+  })
+
+  ipcMain.handle('party:hiddenFactions', () =>
+    (getDb().prepare('SELECT note_path FROM faction_hidden').all() as { note_path: string }[]).map((r) => r.note_path)
+  )
+
+  ipcMain.handle('party:setFactionHidden', (_e, notePath: string, hidden: boolean) => {
+    const db = getDb()
+    if (hidden) db.prepare('INSERT OR IGNORE INTO faction_hidden (note_path) VALUES (?)').run(notePath)
+    else db.prepare('DELETE FROM faction_hidden WHERE note_path = ?').run(notePath)
   })
 }

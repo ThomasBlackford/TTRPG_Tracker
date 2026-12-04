@@ -1,19 +1,20 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { confirmAsync } from '../lib/confirm'
 import {
-  Pin, ChevronRight, ImagePlus, Pencil, Check, X as XIcon,
+  Pin, ChevronRight, ImagePlus, ImageOff,
   MonitorPlay, MonitorOff, Cloud, Ruler, Crosshair, Grid,
   Settings, Image, Tv2, Sparkles, CircleUser, Smartphone
 } from 'lucide-react'
 import type {
-  MapData, MapPin, Card, FogState, MapTool, RulerState, SpotlightState, SceneData,
+  MapData, MapPin, MapKind, FogState, MapTool, RulerState, SpotlightState, SceneData,
   VfxType, AmbientVfxState, RayType, ZoneType, ZoneMarker, VfxPending, MapToken, EncounterState
 } from '../types'
 import { VFX_POINT_TYPES, DEFAULT_AMBIENT_VFX } from '../types'
-import { MapListPanel } from '../components/maps/MapListPanel'
+import { MapBrowser } from '../components/maps/MapBrowser'
 import { MapCanvas } from '../components/maps/MapCanvas'
 import { PinEditor } from '../components/maps/PinEditor'
-import { CardDetail } from '../components/cards/CardDetail'
+import { useNoteStore } from '../store/noteStore'
+import { useVaultStore } from '../store/vaultStore'
 import { FogControls } from '../components/maps/FogControls'
 import { RulerControls } from '../components/maps/RulerControls'
 import { VfxControls } from '../components/maps/VfxControls'
@@ -29,6 +30,17 @@ const DEFAULT_RULER: RulerState = { start: null, end: null, frozen: false, share
 const DEFAULT_FOG_COLS = 64
 const DEFAULT_FOG_ROWS = 64
 
+// What each kind of map is for. Overview maps (world, region, city) carry pins
+// to notes and smaller maps; battle maps carry tokens and fog. Pictures outside
+// the Maps folders, and older maps, get every tool.
+const KIND_TOOLS: Record<MapKind, { pins: boolean; battle: boolean; label: string }> = {
+  world: { pins: true, battle: false, label: 'World map' },
+  region: { pins: true, battle: false, label: 'Region map' },
+  city: { pins: true, battle: false, label: 'City map' },
+  battle: { pins: false, battle: true, label: 'Battle map' },
+  other: { pins: true, battle: true, label: '' }
+}
+
 export function MapPage() {
   // Presenting + which map is current live outside this component's state —
   // they must survive switching to another tab and back without desyncing
@@ -40,11 +52,8 @@ export function MapPage() {
   const [pins, setPins]     = useState<MapPin[]>([])
   const [editingPin, setEditingPin] = useState<MapPin | null>(null)
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null)
-  const [cardDetail, setCardDetail] = useState<Card | null>(null)
-  const [renamingId, setRenamingId] = useState<string | null>(null)
-  const [renameValue, setRenameValue] = useState('')
-  const [newMapName, setNewMapName]   = useState('')
-  const [creatingMap, setCreatingMap] = useState(false)
+  const { openNote } = useNoteStore()
+  const vaultVersion = useVaultStore((s) => s.status?.version ?? 0)
 
   // Tools
   const [activeTool, setActiveTool] = useState<MapTool>(null)
@@ -95,10 +104,12 @@ export function MapPage() {
 
   const currentMapId = mapStack[mapStack.length - 1] ?? null
   const currentMap   = maps.find((m) => m.id === currentMapId) ?? null
+  const tools = KIND_TOOLS[currentMap?.kind ?? 'other']
 
   // ── Load data ────────────────────────────────────────────────────────────
 
-  useEffect(() => { loadMaps() }, [])
+  // Re-read when the vault changes, so renamed or replaced pictures follow.
+  useEffect(() => { loadMaps() }, [vaultVersion])
 
   useEffect(() => {
     window.api.encounter.getState().then(setEncounter)
@@ -127,7 +138,6 @@ export function MapPage() {
     setRulerState(DEFAULT_RULER)
     setSpotlightPos(null)
     setSelectedPinId(null)
-    setCardDetail(null)
     // Zones are session-only, scoped to whatever map they were placed on —
     // switching maps clears them rather than carrying them along or
     // leaving them silently active somewhere the DM can no longer see.
@@ -442,7 +452,6 @@ export function MapPage() {
     setMapStack([mapId])
     setActiveTool(null)
     setSelectedPinId(null)
-    setCardDetail(null)
     if (presenting) window.api.maps.openPresentation(mapId)
   }
 
@@ -450,7 +459,6 @@ export function MapPage() {
     setMapStack(prev => [...prev, mapId])
     setActiveTool(null)
     setSelectedPinId(null)
-    setCardDetail(null)
     if (presenting) window.api.maps.openPresentation(mapId)
   }
 
@@ -458,19 +466,21 @@ export function MapPage() {
     const id = mapStack[index]
     setMapStack(prev => prev.slice(0, index + 1))
     setSelectedPinId(null)
-    setCardDetail(null)
     if (presenting && id) window.api.maps.openPresentation(id)
   }
 
-  // ── Map CRUD ─────────────────────────────────────────────────────────────
+  // ── Maps from the vault ──────────────────────────────────────────────────
 
-  async function handleNewMap() {
-    if (!newMapName.trim()) return
-    const created = await window.api.maps.save({ name: newMapName.trim() }) as MapData
-    setMaps(prev => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
-    setMapStack([created.id])
-    setNewMapName('')
-    setCreatingMap(false)
+  // Opening a picture from the vault makes it a map (first time only).
+  async function openVaultImage(path: string) {
+    const map = await window.api.maps.open(path)
+    setMaps(prev => (prev.some(m => m.id === map.id) ? prev.map(m => (m.id === map.id ? map : m)) : [...prev, map]))
+    navigateTo(map.id)
+  }
+
+  async function drillIntoMap(mapId: string) {
+    if (!maps.some(m => m.id === mapId)) await loadMaps()
+    drillInto(mapId)
   }
 
   async function handleDeleteMap(id: string) {
@@ -483,20 +493,15 @@ export function MapPage() {
     }
   }
 
+  // Only for maps uploaded before vaults — a vault map's picture is its file.
   async function handleUploadImage() {
-    if (!currentMap) return
+    if (!currentMap || currentMap.vault_path) return
     const path = await window.api.dialog.openMapImage() as string | null
     if (!path) return
     const updated = await window.api.maps.save({ ...currentMap, image_path: path }) as MapData
     setMaps(prev => prev.map(m => m.id === updated.id ? updated : m))
   }
 
-  async function handleRenameMap() {
-    if (!currentMap || !renameValue.trim()) { setRenamingId(null); return }
-    const updated = await window.api.maps.save({ ...currentMap, name: renameValue.trim() }) as MapData
-    setMaps(prev => prev.map(m => m.id === updated.id ? updated : m))
-    setRenamingId(null)
-  }
 
   async function handleSaveScale(updates: Partial<MapData>) {
     if (!currentMap) return
@@ -510,7 +515,7 @@ export function MapPage() {
     if (!currentMapId) return
     const tempPin: MapPin = {
       id: '', map_id: currentMapId, x, y, label: '',
-      card_id: null, child_map_id: null, color: '#c9a84c', created_at: ''
+      card_id: null, note_path: null, child_map_id: null, color: '#c9a84c', created_at: ''
     }
     setEditingPin(tempPin)
   }
@@ -549,10 +554,9 @@ export function MapPage() {
 
   async function handleClickPin(pin: MapPin) {
     if (pin.child_map_id) {
-      drillInto(pin.child_map_id)
-    } else if (pin.card_id) {
-      const card = await window.api.cards.get(pin.card_id) as Card
-      if (card) setCardDetail(card)
+      await drillIntoMap(pin.child_map_id)
+    } else if (pin.note_path) {
+      openNote(pin.note_path)
     } else {
       setSelectedPinId(pin.id)
       setEditingPin(pin)
@@ -623,17 +627,14 @@ export function MapPage() {
         </div>
 
         {activeTab === 'maps' ? (
-          <MapListPanel
+          <MapBrowser
             maps={maps}
+            currentVaultPath={currentMap?.vault_path ?? null}
             currentMapId={currentMapId}
-            onSelect={navigateTo}
-            onDelete={handleDeleteMap}
-            creatingMap={creatingMap}
-            newMapName={newMapName}
-            onNewMapNameChange={setNewMapName}
-            onCreateMap={handleNewMap}
-            onCancelCreate={() => { setCreatingMap(false); setNewMapName('') }}
-            onStartCreate={() => setCreatingMap(true)}
+            onOpenImage={openVaultImage}
+            onSelectLegacy={navigateTo}
+            onDeleteLegacy={handleDeleteMap}
+            onUploaded={openVaultImage}
             className="flex-1 flex flex-col overflow-hidden"
           />
         ) : (
@@ -726,29 +727,12 @@ export function MapPage() {
               <span key={m.id} className="flex items-center gap-1 min-w-0">
                 {i > 0 && <ChevronRight size={14} className="text-slate-600 flex-shrink-0" />}
                 {i === breadcrumbMaps.length - 1 ? (
-                  renamingId === m.id ? (
-                    <span className="flex items-center gap-1">
-                      <input
-                        className="input py-0.5 text-sm w-40"
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') handleRenameMap(); if (e.key === 'Escape') setRenamingId(null) }}
-                        autoFocus
-                      />
-                      <button onClick={handleRenameMap} className="text-green-400 hover:text-green-300"><Check size={14} /></button>
-                      <button onClick={() => setRenamingId(null)} className="text-slate-500 hover:text-slate-300"><XIcon size={14} /></button>
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1 group">
-                      <span className="text-sm font-semibold text-white truncate">{m.name}</span>
-                      <button
-                        onClick={() => { setRenamingId(m.id); setRenameValue(m.name) }}
-                        className="opacity-0 group-hover:opacity-100 text-slate-600 hover:text-slate-400 transition-all"
-                      >
-                        <Pencil size={12} />
-                      </button>
-                    </span>
-                  )
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="text-sm font-semibold text-white truncate" title={m.vault_path ?? undefined}>{m.name}</span>
+                    {KIND_TOOLS[m.kind].label && (
+                      <span className="text-[9px] uppercase tracking-[0.2em] px-1.5 py-0.5 border border-border text-slate-500 flex-shrink-0">{KIND_TOOLS[m.kind].label}</span>
+                    )}
+                  </span>
                 ) : (
                   <button
                     onClick={() => navigateToCrumb(i)}
@@ -764,7 +748,7 @@ export function MapPage() {
 
           {/* Actions */}
           <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap justify-end">
-            {currentMap?.image_path && (
+            {currentMap?.image_path && !currentMap.vault_path && (
               <button onClick={handleUploadImage} className="btn-ghost text-xs py-1.5 flex items-center gap-1.5">
                 <ImagePlus size={13} /> Replace
               </button>
@@ -778,7 +762,7 @@ export function MapPage() {
                 <Settings size={13} />
               </button>
             )}
-            {currentMap && toolBtn('fog', <Cloud size={13} />, 'Fog', 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300', handleActivateFogTool)}
+            {currentMap && tools.battle && toolBtn('fog', <Cloud size={13} />, 'Fog', 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300', handleActivateFogTool)}
             {currentMap && toolBtn('ruler', <Ruler size={13} />, 'Ruler', 'bg-blue-500/20 border-blue-500/40 text-blue-300')}
             {currentMap && (
               <button
@@ -794,8 +778,8 @@ export function MapPage() {
             )}
             {currentMap && toolBtn('spotlight', <Crosshair size={13} />, 'Spotlight', 'bg-yellow-500/20 border-yellow-500/40 text-yellow-300')}
             {currentMap && toolBtn('vfx', <Sparkles size={13} />, 'Effects', 'bg-fuchsia-500/20 border-fuchsia-500/40 text-fuchsia-300')}
-            {currentMap && toolBtn('tokens', <CircleUser size={13} />, 'Tokens', 'bg-sky-500/20 border-sky-500/40 text-sky-300')}
-            {currentMap && toolBtn('pin', <Pin size={13} />, 'Add Pin', 'bg-amber-500/20 border-amber-500/40 text-amber-300')}
+            {currentMap && tools.battle && toolBtn('tokens', <CircleUser size={13} />, 'Tokens', 'bg-sky-500/20 border-sky-500/40 text-sky-300')}
+            {currentMap && tools.pins && toolBtn('pin', <Pin size={13} />, 'Add Pin', 'bg-amber-500/20 border-amber-500/40 text-amber-300')}
             {currentMap && PLAYER_MAP_READY && (
               <button
                 onClick={handleShare}
@@ -881,10 +865,16 @@ export function MapPage() {
 
         {/* Map area */}
         <div className="flex-1 flex overflow-hidden bg-surface-base">
-          {currentMap ? (
+          {currentMap?.missing ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center p-6">
+              <ImageOff size={28} className="text-slate-700" />
+              <p className="text-slate-400 text-sm">This map’s picture is no longer in your vault.</p>
+              <p className="text-slate-600 text-xs max-w-sm">It was at <span className="text-slate-400">{currentMap.vault_path}</span>. If you moved or renamed it, LoreKeeper usually follows — otherwise put it back, and its pins, fog and tokens return with it.</p>
+            </div>
+          ) : currentMap ? (
             <MapCanvas
               map={currentMap}
-              pins={pins}
+              pins={tools.pins ? pins : []}
               activeTool={activeTool}
               fog={fog}
               brushRadius={brushRadius}
@@ -909,23 +899,13 @@ export function MapPage() {
               onClickPin={handleClickPin}
               onDragPin={handleDragPin}
               onSelectPin={p => setSelectedPinId(p?.id ?? null)}
-              onUploadImage={handleUploadImage}
+              onUploadImage={currentMap.vault_path ? () => {} : handleUploadImage}
               onNaturalSize={(w) => setNatW(w)}
             />
           ) : (
             <div className="flex-1 flex items-center justify-center">
-              <p className="text-slate-600 text-sm">Select or create a map to get started.</p>
+              <p className="text-slate-600 text-sm">Pick a map from your vault on the left.</p>
             </div>
-          )}
-
-          {cardDetail && (
-            <CardDetail
-              card={cardDetail}
-              onRefresh={async () => {
-                const updated = await window.api.cards.get(cardDetail.id) as Card
-                if (updated) setCardDetail(updated)
-              }}
-            />
           )}
         </div>
       </div>

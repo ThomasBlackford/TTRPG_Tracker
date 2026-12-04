@@ -1,19 +1,32 @@
-import type { Card, CardType, PartyMember, Resource, Reputation, SearchResult, MapData, MapPin, Combatant, EncounterState, SceneData, TimelineEvent, PartySyncState, MonsterTemplate, MapToken, DmCommand, EncounterEntry, SavedEncounter, CustomItem, LogEntry } from './index'
+import type { PartyMember, Resource, Reputation, MapData, MapPin, Combatant, EncounterState, SceneData, PartySyncState, MonsterTemplate, MapToken, DmCommand, EncounterEntry, SavedEncounter, CustomItem, LogEntry, VaultStatus, VaultIndex, NoteContent, NoteSearchHit, OpenQuestionNote, TimelineData, HandoutPayload } from './index'
 
 interface ElectronAPI {
-  cards: {
-    list: (filter?: { type?: string }) => Promise<Card[]>
-    get: (id: string) => Promise<Card | null>
-    getMany: (ids: string[]) => Promise<Card[]>
-    getBacklinks: (cardId: string) => Promise<Card[]>
-    getChildren: (parentId: string) => Promise<Card[]>
-    save: (card: Partial<Card> & { name: string; type: CardType }) => Promise<Card>
-    delete: (id: string) => Promise<void>
+  vault: {
+    status: () => Promise<VaultStatus>
+    index: () => Promise<VaultIndex | null>
+    refresh: () => Promise<VaultStatus>
+    choose: () => Promise<VaultStatus>
+    set: (path: string | null) => Promise<VaultStatus>
+    note: (path: string) => Promise<NoteContent | null>
+    search: (q: string) => Promise<NoteSearchHit[]>
+    openQuestions: () => Promise<OpenQuestionNote[]>
+    openInObsidian: (path: string) => Promise<{ ok: boolean }>
+    revealFolder: () => Promise<void>
+    createMissingFolders: () => Promise<{ created: string[] }>
+    uploadImage: (folder: string) => Promise<{ ok: boolean; canceled?: boolean; error?: string; path?: string }>
+    oldData: () => Promise<{ cards: number; events: number; maps: number }>
+    exportOld: () => Promise<{ ok: boolean; error?: string; notes: number; events: number; maps: number }>
+    onChanged: (cb: (version: number) => void) => () => void
   }
   timeline: {
-    list: () => Promise<TimelineEvent[]>
-    save: (event: Partial<TimelineEvent> & { title: string }) => Promise<TimelineEvent>
-    delete: (id: string) => Promise<void>
+    get: () => Promise<TimelineData>
+    move: (path: string, x: number, y: number) => Promise<TimelineData>
+    setYear: (path: string, label: string) => Promise<TimelineData>
+    seen: (path: string) => Promise<TimelineData>
+    reorder: (path: string, beforePath: string | null) => Promise<TimelineData>
+    addAge: (data: { name: string; color?: string; startPath: string }) => Promise<TimelineData>
+    updateAge: (id: string, changes: { name?: string; color?: string; startPath?: string | null }) => Promise<TimelineData>
+    deleteAge: (id: string) => Promise<TimelineData>
   }
   party: {
     getMembers: () => Promise<PartyMember[]>
@@ -23,20 +36,14 @@ interface ElectronAPI {
     unlink: (id: string) => Promise<PartyMember>
     getReputation: (memberId: string) => Promise<Reputation[]>
     setReputation: (memberId: string, factionId: string, score: number) => Promise<void>
-  }
-  graph: {
-    positions: () => Promise<{ card_id: string; x: number; y: number }[]>
-    savePositions: (list: { card_id: string; x: number; y: number }[]) => Promise<void>
-    reset: () => Promise<void>
-    link: (fromId: string, toId: string) => Promise<void>
-    unlink: (aId: string, bId: string) => Promise<void>
-  }
-  search: {
-    query: (q: string) => Promise<SearchResult[]>
+    hiddenFactions: () => Promise<string[]>
+    setFactionHidden: (path: string, hidden: boolean) => Promise<void>
   }
   maps: {
     list: () => Promise<MapData[]>
     get: (id: string) => Promise<MapData | null>
+    open: (vaultPath: string) => Promise<MapData>
+    presentationOpen: () => Promise<boolean>
     save: (map: Partial<MapData> & { name: string }) => Promise<MapData>
     delete: (id: string) => Promise<void>
     getPins: (mapId: string) => Promise<MapPin[]>
@@ -57,7 +64,7 @@ interface ElectronAPI {
     closePresentation: () => Promise<void>
     toggleFullscreen: () => Promise<void>
     setFullscreen: (value: boolean) => Promise<void>
-    pushHandout: (imagePath: string) => Promise<void>
+    pushHandout: (data: string | HandoutPayload) => Promise<{ shown: boolean }>
     clearHandout: () => Promise<void>
     setScene: (data: SceneData) => Promise<void>
     clearScene: () => Promise<void>
@@ -70,7 +77,7 @@ interface ElectronAPI {
     onRayUpdate: (cb: (data: unknown) => void) => () => void
     onZonesUpdate: (cb: (data: unknown) => void) => () => void
     onAmbientVfxUpdate: (cb: (data: { rain: boolean; stormLightning: boolean }) => void) => () => void
-    onHandoutUpdate: (cb: (data: { imagePath: string } | null) => void) => () => void
+    onHandoutUpdate: (cb: (data: HandoutPayload | null) => void) => () => void
     onSceneUpdate: (cb: (data: SceneData | null) => void) => () => void
   }
   encounter: {
@@ -81,7 +88,7 @@ interface ElectronAPI {
       name: string; hp_max?: number; ac?: number; initiative?: number; init_mod?: number; xp?: number
       count?: number; rollInitiative?: boolean; grouped?: boolean
       legendary_actions?: number; legendary_resistances?: number; recharges?: { name: string; min: number }[]
-      lair?: boolean; statblock?: unknown; hidden?: boolean
+      lair?: boolean; statblock?: unknown; hidden?: boolean; image_path?: string | null
     }) => Promise<EncounterState>
     addLair: (ownerName?: string) => Promise<EncounterState>
     requestInitiative: (opts?: { all?: boolean }) => Promise<{ asked: number }>
@@ -137,7 +144,7 @@ interface ElectronAPI {
     list: (opts?: { limit?: number; groupId?: string }) => Promise<LogEntry[]>
     clear: () => Promise<void>
     text: (groupId?: string) => Promise<string>
-    toTimeline: (groupId: string) => Promise<{ ok: boolean; error?: string; title?: string }>
+    summary: (groupId: string) => Promise<{ ok: boolean; error?: string; title?: string; body?: string }>
     onAppend: (cb: (entry: LogEntry) => void) => () => void
   }
   mapShare: {
