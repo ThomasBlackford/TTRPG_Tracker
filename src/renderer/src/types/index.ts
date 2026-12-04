@@ -45,6 +45,16 @@ export interface PartyMember {
   resources: Resource[]
   client_id: string | null // set once a synced player claims this roster entry
   dm_notes: string // private — never synced to the player's own app
+  // Stored by the DM (and refreshed from a connected player's sheet), so the
+  // character can fight with nobody connected.
+  hp_current: number | null
+  hp_max: number | null
+  ac: number | null
+  init_mod: number
+  level: number | null
+  char_class: string
+  passive_perception: number | null
+  active: boolean // false = benched, not brought into new fights
 }
 
 export interface Reputation {
@@ -211,6 +221,7 @@ export interface Combatant {
   companion_id: string | null // set for a player's familiar / companion / summon
   owner_client_id: string | null
   statblock: Statblock | null
+  hidden: boolean // not shown on the table display until revealed
 }
 
 // An ability that comes back on a die roll ("Fire Breath (Recharge 5-6)").
@@ -261,6 +272,8 @@ export interface EncounterState {
   round: number
   currentIndex: number
   combatants: Combatant[]
+  started: boolean // false while initiative is still being gathered
+  concentrationChecks?: ConcentrationCheck[] // from area damage
   undo: { canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string }
   expired?: { name: string; label: string }[] // effects that ran out on the last turn change
   recharged?: { name: string; ability: string; roll: number; ready: boolean }[] // recharge rolls at the start of a turn

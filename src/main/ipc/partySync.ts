@@ -10,7 +10,7 @@ import {
 } from '../server'
 import type { DmCommand, RollResult } from '../server'
 import { getSetting, setSetting } from '../settings'
-import { linkOrCreatePartyMember } from './party'
+import { linkOrCreatePartyMember, rememberSheetStats } from './party'
 import { syncFromSnapshot, applyInitiativeRoll } from './encounter'
 import { logEvent } from '../sessionLog'
 
@@ -135,6 +135,9 @@ export function registerPartySyncHandlers(): void {
   onStateChange(pushUpdate)
   onSnapshot((clientId, snapshot) => {
     const partyMemberId = linkOrCreatePartyMember(clientId, snapshot.name, snapshot.initiative)
+    rememberSheetStats(partyMemberId, {
+      hp_current: snapshot.hp_current, hp_max: snapshot.hp_max, ac: snapshot.ac, level: snapshot.level, char_class: snapshot.class
+    })
     syncFromSnapshot(partyMemberId, clientId, snapshot)
   })
   onRollResult((roll) => {

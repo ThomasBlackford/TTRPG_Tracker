@@ -49,6 +49,23 @@ function rowToCard(row: CardRow) {
   }
 }
 
+// Rewrites [[Old name]] (and [[Old name|label]]) wherever it was written.
+function renameWikiLinks(from: string, to: string): void {
+  if (!from.trim() || !to.trim() || /[\[\]|\n]/.test(to)) return
+  const escaped = from.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = new RegExp(`\\[\\[\\s*${escaped}\\s*(?=\\]\\]|\\|)`, 'gi')
+  const db = getDb()
+  const rows = db.prepare("SELECT id, description, dm_notes FROM cards WHERE description LIKE '%[[%' OR dm_notes LIKE '%[[%'").all() as
+    { id: string; description: string; dm_notes: string }[]
+  for (const r of rows) {
+    const description = r.description.replace(pattern, () => `[[${to.trim()}`)
+    const dmNotes = (r.dm_notes ?? '').replace(pattern, () => `[[${to.trim()}`)
+    if (description !== r.description || dmNotes !== r.dm_notes) {
+      db.prepare('UPDATE cards SET description=?, dm_notes=?, updated_at=? WHERE id=?').run(description, dmNotes, new Date().toISOString(), r.id)
+    }
+  }
+}
+
 export function registerCardHandlers(): void {
   ipcMain.handle('cards:list', (_e, filter?: { type?: string }) => {
     const db = getDb()
@@ -73,8 +90,8 @@ export function registerCardHandlers(): void {
     const db = getDb()
     const now = new Date().toISOString()
     const id = (card.id as string) || uuidv4()
-    const existing = db.prepare('SELECT id, image_path FROM cards WHERE id = ?').get(id) as
-      { id: string; image_path: string | null } | undefined
+    const existing = db.prepare('SELECT id, name, image_path FROM cards WHERE id = ?').get(id) as
+      { id: string; name: string; image_path: string | null } | undefined
 
     const tags = JSON.stringify(Array.isArray(card.tags) ? card.tags : [])
     const fields = JSON.stringify(typeof card.fields === 'object' && card.fields ? card.fields : {})
@@ -96,6 +113,7 @@ export function registerCardHandlers(): void {
       if (existing.image_path && existing.image_path !== newImagePath) {
         safeDeleteImage(existing.image_path)
       }
+      if (existing.name !== card.name) renameWikiLinks(existing.name, String(card.name))
     } else {
       db.prepare(`
         INSERT INTO cards (id, name, type, description, image_path, tags, fields, is_public,
@@ -141,6 +159,47 @@ export function registerCardHandlers(): void {
       { image_path: string | null } | undefined
     db.prepare('DELETE FROM cards WHERE id = ?').run(id)
     if (row) safeDeleteImage(row.image_path)
+  })
+
+  // ── Graph view ──────────────────────────────────────────────────────────
+  // Where the DM has dragged each node, so the web looks the same next time.
+  ipcMain.handle('graph:positions', () => getDb().prepare('SELECT card_id, x, y FROM graph_nodes').all())
+
+  ipcMain.handle('graph:savePositions', (_e, list: { card_id: string; x: number; y: number }[]) => {
+    const db = getDb()
+    const put = db.prepare(
+      `INSERT INTO graph_nodes (card_id, x, y) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM cards WHERE id = ?)
+       ON CONFLICT(card_id) DO UPDATE SET x=excluded.x, y=excluded.y`
+    )
+    db.transaction(() => {
+      for (const p of Array.isArray(list) ? list : []) {
+        if (Number.isFinite(p.x) && Number.isFinite(p.y)) put.run(p.card_id, p.x, p.y, p.card_id)
+      }
+    })()
+  })
+
+  ipcMain.handle('graph:reset', () => { getDb().prepare('DELETE FROM graph_nodes').run() })
+
+  // Drawing a line between two nodes adds a card link; removing one takes the
+  // link out from both ends. ([[wiki links]] live in the text and stay.)
+  const editLinks = (id: string, change: (links: string[]) => string[]) => {
+    const db = getDb()
+    const row = db.prepare('SELECT linked_cards FROM cards WHERE id=?').get(id) as { linked_cards: string } | undefined
+    if (!row) return
+    const links = JSON.parse(row.linked_cards || '[]') as string[]
+    const next = change(links)
+    if (JSON.stringify(next) === JSON.stringify(links)) return
+    db.prepare('UPDATE cards SET linked_cards=?, updated_at=? WHERE id=?').run(JSON.stringify(next), new Date().toISOString(), id)
+  }
+
+  ipcMain.handle('graph:link', (_e, fromId: string, toId: string) => {
+    if (fromId === toId || !getDb().prepare('SELECT 1 FROM cards WHERE id=?').get(toId)) return
+    editLinks(fromId, (l) => (l.includes(toId) ? l : [...l, toId]))
+  })
+
+  ipcMain.handle('graph:unlink', (_e, aId: string, bId: string) => {
+    editLinks(aId, (l) => l.filter((x) => x !== bId))
+    editLinks(bId, (l) => l.filter((x) => x !== aId))
   })
 
   ipcMain.handle('dialog:openImage', async () => {

@@ -23,6 +23,10 @@ Start **Player Sync** on the Party page and players connect with the address and
 - rest easy about privacy: the players' own party chat never passes through the DM's app
 
 ### Encounters
+- **Your own roster** — add characters by hand with max HP, AC and initiative modifier (connected players are saved automatically). They fight whether or not anyone is connected; bench whoever is away
+- **Setup, then combat** — type in everyone's initiative in one pass, roll it, or let players send theirs, then begin. Any number can be clicked and changed at any time, drag the rank to break ties, and the current turn stays with the same creature when the order changes
+- **Area damage** — one amount across several creatures, full / half / double, with saves rolled for monsters or requested from players, undone in one step
+- Click HP, max HP, AC or a monster's name to edit it; hide a creature from the table display for an ambush; clear defeated monsters
 - **Encounter builder** — plan a fight before the session: add monsters, see the difficulty against your party's real levels with the XP thresholds drawn out, save it, and launch it later in one click (party in, monsters in, initiative rolled, players asked to roll theirs)
 - **Boss fights** — legendary actions (pips that refresh at the start of its turn), legendary resistances, recharge abilities that roll their own d6 at the start of the creature's turn, and a lair-actions turn on initiative 20. A few SRD dragons and other bosses are in the bestiary with these already set
 - **Undo / redo** (`Ctrl+Z` / `Ctrl+Y`) for damage, turns, removals and edits — it also takes back damage you sent to a player's sheet
@@ -47,7 +51,7 @@ Start **Player Sync** on the Party page and players connect with the address and
 - **Session log**: hits (and who dealt them), defeats, conditions, rolls, turns, boss actions, rewards and who joined or left are recorded automatically, grouped by fight. Copy a fight as text, or send its highlights to the Timeline
 
 ### Library & timeline
-Cards for NPCs, items, locations, lore and factions (full-text search with `Ctrl+K`), per-member faction reputation, and a campaign timeline. Cards and images can be pushed to the player display as scenes and handouts.
+Cards for NPCs, items, locations, lore and factions (full-text search with `Ctrl+K`), with Obsidian-style `[[links]]` in their text and a **graph view**: every note a dot, every link a line, drag to arrange, shift-drag to link, filter by type or look at one note's neighbourhood. Plus per-member faction reputation and a campaign timeline. Cards and images can be pushed to the player display as scenes and handouts.
 
 ### Backup & restore
 **Settings → Back up now** writes the whole campaign — data and every image — to one `.lkbackup` file, and **Restore** brings it back on any PC. A daily snapshot is also taken automatically (the last ten are kept).
@@ -61,6 +65,7 @@ Cards for NPCs, items, locations, lore and factions (full-text search with `Ctrl
 - **Dice**: tap-to-roll attacks and damage (natural 20 auto-doubles the dice), advantage/disadvantage, a free dice tray with history
 - **Cast** button on every spell: spends the right slot (including upcasting), handles concentration, and offers the attack/damage roll
 - Concentration checks come up by themselves when you take damage
+- Initiative goes straight to the DM's tracker: roll it in the app, or type the total from your own dice (any roll the DM asks for can be typed in too)
 - Built-in library of SRD spells, weapons, armor and gear to add from instead of typing
 - XP tracking with a level-up button; platinum, gold, electrum, silver and copper
 - Back up or move your character to another PC from Settings
@@ -110,6 +115,7 @@ npm run fx:preview   # contact-sheet viewer for the visual effects (see tools/fx
 - the backup container (round-trip, truncation, hostile file names)
 - the **real DM server against the real player sync client** — join codes, DM commands, roll results, reconnects, junk frames, a busy port
 - every visual effect, scrubbed through its whole lifetime on a validating fake canvas (no NaN coordinates, negative radii, unbalanced save/restore or leaked blend modes)
+- note links and the graph layout, and the offline roster, initiative, turn order, area damage and hidden creatures
 - the treasure generator and the homebrew file format (valid tables, fair coin splits, round-trips)
 - boss-fight tracking, undo/redo, concentration, saved encounters, the session log and player-rolled initiative, against the real IPC handlers
 - the real IPC handlers and SQLite migrations, run inside Electron's own Node runtime (the native database module is built for Electron)

@@ -6,15 +6,18 @@ import { clock, kindColor } from '../../lib/logStyle'
 // The last few things that happened, live — the full history is on the Log page.
 export function CombatLogPanel() {
   const [entries, setEntries] = useState<LogEntry[]>([])
-  const endRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     window.api.log.list({ limit: 40 }).then(setEntries)
     return window.api.log.onAppend((e) => setEntries((list) => [...list, e].slice(-60)))
   }, [])
 
+  // Scrolls only the log: scrollIntoView would drag the whole side panel down
+  // and hide the add-monster form above it.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' })
+    const list = listRef.current
+    if (list) list.scrollTop = list.scrollHeight
   }, [entries])
 
   return (
@@ -22,7 +25,7 @@ export function CombatLogPanel() {
       <p className="flex items-center gap-1.5 text-[10px] uppercase tracking-[0.25em] text-slate-500 mb-2">
         <ScrollText size={11} /> Combat log
       </p>
-      <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+      <div ref={listRef} className="max-h-56 overflow-y-auto space-y-1 pr-1">
         {entries.length === 0 ? (
           <p className="text-[11px] text-slate-600">Nothing yet — hits, rolls and turns appear here as they happen.</p>
         ) : (
@@ -33,7 +36,6 @@ export function CombatLogPanel() {
             </p>
           ))
         )}
-        <div ref={endRef} />
       </div>
     </div>
   )

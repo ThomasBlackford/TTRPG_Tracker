@@ -21,6 +21,7 @@ const api = {
     deleteMember: (id: string) => ipcRenderer.invoke('party:deleteMember', id),
     updateResources: (id: string, resources: unknown[]) =>
       ipcRenderer.invoke('party:updateResources', id, resources),
+    unlink: (id: string) => ipcRenderer.invoke('party:unlink', id),
     getReputation: (memberId: string) => ipcRenderer.invoke('party:getReputation', memberId),
     setReputation: (memberId: string, factionId: string, score: number) =>
       ipcRenderer.invoke('party:setReputation', memberId, factionId, score)
@@ -70,6 +71,13 @@ const api = {
       ipcRenderer.on('maps:tokensUpdate', handler)
       return () => ipcRenderer.removeListener('maps:tokensUpdate', handler)
     }
+  },
+  graph: {
+    positions: () => ipcRenderer.invoke('graph:positions'),
+    savePositions: (list: unknown) => ipcRenderer.invoke('graph:savePositions', list),
+    reset: () => ipcRenderer.invoke('graph:reset'),
+    link: (fromId: string, toId: string) => ipcRenderer.invoke('graph:link', fromId, toId),
+    unlink: (aId: string, bId: string) => ipcRenderer.invoke('graph:unlink', aId, bId)
   },
   search: {
     query: (q: string) => ipcRenderer.invoke('search:query', q)
@@ -184,6 +192,11 @@ const api = {
     spendLegendary: (id: string, cost?: number) => ipcRenderer.invoke('encounter:spendLegendary', id, cost),
     useLegendaryResistance: (id: string) => ipcRenderer.invoke('encounter:useLegendaryResistance', id),
     setRecharge: (id: string, rechargeId: string, ready: boolean) => ipcRenderer.invoke('encounter:setRecharge', id, rechargeId, ready),
+    begin: () => ipcRenderer.invoke('encounter:begin'),
+    applyArea: (amount: number, targets: unknown, sourceId?: string | null) => ipcRenderer.invoke('encounter:applyArea', amount, targets, sourceId),
+    setInitiatives: (list: unknown) => ipcRenderer.invoke('encounter:setInitiatives', list),
+    move: (id: string, targetId: string, place: 'before' | 'after') => ipcRenderer.invoke('encounter:move', id, targetId, place),
+    removeDefeated: () => ipcRenderer.invoke('encounter:removeDefeated'),
     undo: () => ipcRenderer.invoke('encounter:undo'),
     redo: () => ipcRenderer.invoke('encounter:redo'),
     saveCurrent: (name: string) => ipcRenderer.invoke('encounter:saveCurrent', name),

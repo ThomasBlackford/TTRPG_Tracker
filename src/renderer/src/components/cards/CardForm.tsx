@@ -4,6 +4,7 @@ import type { Card, CardType } from '../../types'
 import { useUIStore } from '../../store/uiStore'
 import { typeLabel } from './CardTypeBadge'
 import { CardSearchPicker } from './CardSearchPicker'
+import { WikiTextarea } from './WikiTextarea'
 
 const CARD_TYPES: CardType[] = ['npc', 'item', 'location', 'lore', 'faction']
 
@@ -56,10 +57,11 @@ const TYPE_FIELDS: Record<CardType, FieldDef[]> = {
 
 export function CardForm({ onSaved }: { onSaved: (card: Card) => void }) {
   const { cardForm, closeCardForm } = useUIStore()
-  const { editingCard, defaultType } = cardForm
+  const { editingCard, defaultType, draftName } = cardForm
 
   const [type, setType] = useState<CardType>(editingCard?.type ?? defaultType)
-  const [name, setName] = useState(editingCard?.name ?? '')
+  const [name, setName] = useState(editingCard?.name ?? draftName)
+  const [noteNames, setNoteNames] = useState<string[]>([])
   const [description, setDescription] = useState(editingCard?.description ?? '')
   const [tags, setTags] = useState(editingCard?.tags.join(', ') ?? '')
   const [fields, setFields] = useState<Record<string, string>>(
@@ -75,6 +77,10 @@ export function CardForm({ onSaved }: { onSaved: (card: Card) => void }) {
   useEffect(() => {
     if (!editingCard) setFields({})
   }, [type])
+
+  useEffect(() => {
+    window.api.cards.list().then((list) => setNoteNames(list.filter((c) => c.id !== editingCard?.id).map((c) => c.name)))
+  }, [editingCard?.id])
 
   function setField(key: string, value: string) {
     setFields((prev) => ({ ...prev, [key]: value }))
@@ -110,11 +116,10 @@ export function CardForm({ onSaved }: { onSaved: (card: Card) => void }) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={closeCardForm}>
-      <div
-        className="modal max-w-xl mx-4 max-h-[90vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
+    // Closes only on a press that starts on the backdrop, so selecting text and
+    // letting go outside doesn't throw a note away.
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closeCardForm() }}>
+      <div className="modal max-w-2xl mx-4 max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border flex-shrink-0">
           <h2 className="font-display text-base font-semibold text-white">
             {editingCard ? 'Edit Card' : 'New Card'}
@@ -159,12 +164,13 @@ export function CardForm({ onSaved }: { onSaved: (card: Card) => void }) {
 
           <div>
             <label className="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider font-medium">Description</label>
-            <textarea
-              className="input resize-none"
-              rows={3}
+            <WikiTextarea
+              className="input resize-y leading-relaxed"
+              rows={9}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Brief description..."
+              onChange={setDescription}
+              names={noteNames}
+              placeholder="Write the note. Type [[ to link another one."
             />
           </div>
 
@@ -251,12 +257,12 @@ export function CardForm({ onSaved }: { onSaved: (card: Card) => void }) {
             <label className="flex items-center gap-1.5 text-xs text-amber-500/70 mb-1.5 uppercase tracking-wider font-medium">
               <Lock size={11} /> DM Notes (private)
             </label>
-            <textarea
-              className="input resize-none text-sm text-amber-200/80 bg-amber-500/5 border-amber-500/20
-                         focus:border-amber-500/40 placeholder:text-amber-500/30"
-              rows={3}
+            <WikiTextarea
+              className="input resize-y text-sm text-amber-200/80 bg-amber-500/5 border-amber-500/20 focus:border-amber-500/40 placeholder:text-amber-500/30"
+              rows={4}
               value={dmNotes}
-              onChange={(e) => setDmNotes(e.target.value)}
+              onChange={setDmNotes}
+              names={noteNames}
               placeholder="Private notes — never shown to players…"
             />
           </div>

@@ -60,11 +60,12 @@ export function restoreSnapshot(db: Db, snap: Snapshot): string[] {
     insertRows(db, 'encounter_combatants', snap.combatants)
     insertRows(db, 'map_tokens', snap.tokens)
     if (snap.state) {
-      db.prepare('UPDATE encounter_state SET is_active=?, round=?, current_index=?, log_id=? WHERE id=1').run(
+      db.prepare('UPDATE encounter_state SET is_active=?, round=?, current_index=?, log_id=?, started=? WHERE id=1').run(
         snap.state.is_active as number,
         snap.state.round as number,
         snap.state.current_index as number,
-        (snap.state.log_id as string) ?? ''
+        (snap.state.log_id as string) ?? '',
+        (snap.state.started as number) ?? 0
       )
     }
   })

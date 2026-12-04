@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react'
 import { confirmAsync } from '../lib/confirm'
-import { Swords } from 'lucide-react'
+import { UserPlus } from 'lucide-react'
 import type { PartyMember } from '../types'
 import { useUIStore } from '../store/uiStore'
 import { PartyMemberSlot } from '../components/party/PartyMemberSlot'
 import { MemberForm } from '../components/party/MemberForm'
 import { MemberDetailModal } from '../components/party/MemberDetailModal'
-import { InitiativeTracker } from '../components/party/InitiativeTracker'
 import { PlayerSyncPanel } from '../components/party/PlayerSyncPanel'
 
 export function PartyPage() {
@@ -14,6 +13,7 @@ export function PartyPage() {
   const [members, setMembers] = useState<PartyMember[]>([])
   const [loading, setLoading] = useState(true)
   const [detailMember, setDetailMember] = useState<PartyMember | null>(null)
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     loadMembers()
@@ -23,11 +23,17 @@ export function PartyPage() {
   // entries — so it needs to refresh itself whenever sync state changes,
   // not just on mount.
   useEffect(() => {
-    return window.api.partySync.onUpdate(() => loadMembers())
+    const online = (s: { players: { clientId: string; online: boolean }[] }) =>
+      setOnlineIds(new Set(s.players.filter((p) => p.online).map((p) => p.clientId)))
+    window.api.partySync.status().then(online)
+    return window.api.partySync.onUpdate((s) => {
+      online(s)
+      loadMembers()
+    })
   }, [])
 
+  // Refreshes quietly: the spinner is only for the very first load.
   async function loadMembers() {
-    setLoading(true)
     const data = await window.api.party.getMembers()
     setMembers(data)
     setLoading(false)
@@ -48,16 +54,19 @@ export function PartyPage() {
     await loadMembers()
   }
 
-  const inCombat = members.some((m) => m.initiative !== null)
-
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-4xl mx-auto px-6 py-6">
-        <div className="mb-6">
-          <h2 className="font-display text-xl font-semibold text-white">The Party</h2>
-          <p className="text-slate-500 text-sm mt-0.5">
-            {members.length} adventurer{members.length !== 1 ? 's' : ''} · click a member to view faction reputation
-          </p>
+        <div className="mb-6 flex items-end justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-white">The Party</h2>
+            <p className="text-slate-500 text-sm mt-0.5">
+              {members.length} adventurer{members.length !== 1 ? 's' : ''} · saved here, so they can fight whether or not they're connected
+            </p>
+          </div>
+          <button onClick={() => openMemberForm()} className="btn-primary flex items-center gap-2">
+            <UserPlus size={14} /> Add character
+          </button>
         </div>
 
         <div className="mb-8">
@@ -72,16 +81,16 @@ export function PartyPage() {
           <div className="text-center py-16">
             <p className="text-slate-500 text-sm">No party members yet.</p>
             <p className="text-slate-600 text-xs mt-1.5">
-              Start Player Sync above — the roster fills in as players connect their Companion app.
+              Add characters by hand, or start Player Sync above and connected players are saved automatically.
             </p>
           </div>
         ) : (
-          <>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
               {members.map((m) => (
                 <PartyMemberSlot
                   key={m.id}
                   member={m}
+                  online={!!m.client_id && onlineIds.has(m.client_id)}
                   onUpdate={handleUpdate}
                   onDelete={() => handleDelete(m.id)}
                   onEdit={() => openMemberForm(m.id)}
@@ -89,19 +98,6 @@ export function PartyPage() {
                 />
               ))}
             </div>
-
-            {inCombat && (
-              <div className="bg-surface-raised border border-border rounded-xl p-5">
-                <div className="flex items-center gap-2 mb-4">
-                  <Swords size={16} className="text-amber-400" />
-                  <h3 className="font-display text-sm font-semibold text-amber-300 uppercase tracking-wider">
-                    Initiative Order
-                  </h3>
-                </div>
-                <InitiativeTracker members={members} />
-              </div>
-            )}
-          </>
         )}
       </div>
 

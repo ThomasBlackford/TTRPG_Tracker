@@ -399,4 +399,42 @@ function runMigrations(): void {
 
     d.prepare('UPDATE schema_version SET version = 7').run()
   }
+
+  if (v < 8) {
+    // A roster the DM owns: basic stats are stored here, so a player can be put
+    // into a fight with nobody connected. Fights gain a setup phase (for
+    // entering initiative) and creatures hidden from the table; the library
+    // gains saved positions for the graph view.
+    const addCols = (table: string, defs: Record<string, string>): void => {
+      const have = new Set((d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name))
+      for (const [name, def] of Object.entries(defs)) {
+        if (!have.has(name)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`)
+      }
+    }
+    addCols('party_members', {
+      hp_current: 'INTEGER',
+      hp_max: 'INTEGER',
+      ac: 'INTEGER',
+      init_mod: 'INTEGER NOT NULL DEFAULT 0',
+      level: 'INTEGER',
+      char_class: "TEXT NOT NULL DEFAULT ''",
+      passive_perception: 'INTEGER',
+      active: 'INTEGER NOT NULL DEFAULT 1' // 0 = benched: not brought into new fights
+    })
+    const hadStarted = (d.prepare('PRAGMA table_info(encounter_state)').all() as { name: string }[]).some((c) => c.name === 'started')
+    addCols('encounter_state', { started: 'INTEGER NOT NULL DEFAULT 0' })
+    // A fight already running when the app updates is past setup.
+    if (!hadStarted) d.exec('UPDATE encounter_state SET started = 1 WHERE is_active = 1')
+    addCols('encounter_combatants', { hidden: 'INTEGER NOT NULL DEFAULT 0' })
+
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS graph_nodes (
+        card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+        x       REAL NOT NULL,
+        y       REAL NOT NULL
+      );
+    `)
+
+    d.prepare('UPDATE schema_version SET version = 8').run()
+  }
 }

@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect } from 'react'
-import { X, Plus, Minus, Skull, Dices, Sparkles, Timer, BookOpen, Crown, ChevronDown, ChevronRight, Landmark, HeartPulse, PawPrint } from 'lucide-react'
+import { X, Plus, Minus, Skull, Dices, Sparkles, Timer, BookOpen, Crown, ChevronDown, ChevronRight, Landmark, HeartPulse, PawPrint, Eye, EyeOff } from 'lucide-react'
 import type { Combatant, CombatEffect, Condition, EncounterState, PlayerSnapshot } from '../../types'
 import { ConditionBadge, ConditionPicker } from './ConditionBadge'
 import { ResourceStrip, summarize } from './ResourceStrip'
 import { StatblockView, hasStatblockContent } from './StatblockView'
+import { InlineValue, toNumberOrNull } from './InlineValue'
 
 type DamageMode = 'normal' | 'half' | 'double'
 
@@ -18,7 +19,11 @@ interface Props {
   onApplyHp: (id: string, amount: number, mode: DamageMode, sourceId?: string | null) => Promise<void>
   onRemove: (id: string) => void
   onState: (s: EncounterState) => void // for actions that return a fresh encounter
+  locked: boolean // a connected player's sheet owns the HP and AC
+  onMove: (id: string, targetId: string, place: 'before' | 'after') => void
 }
+
+const DRAG_TYPE = 'text/x-combatant'
 
 function Pips({ n, max, tone }: { n: number; max: number; tone: string }) {
   return (
@@ -30,10 +35,7 @@ function Pips({ n, max, tone }: { n: number; max: number; tone: string }) {
   )
 }
 
-// Needs the matching Companion update to do anything on the player's sheet.
-const STABILISE_READY = false
-
-export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, attackerId, onUpdate, onApplyHp, onRemove, onState }: Props) {
+export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, attackerId, onUpdate, onApplyHp, onRemove, onState, locked, onMove }: Props) {
   const [hpCurrent, setHpCurrent] = useState(String(combatant.hp_current ?? ''))
   const [hpDelta, setHpDelta] = useState('')
   const [mode, setMode] = useState<DamageMode>('normal')
@@ -45,6 +47,7 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
   const [showResources, setShowResources] = useState(false)
   const [askSpell, setAskSpell] = useState(false)
   const [spell, setSpell] = useState('')
+  const [dropAt, setDropAt] = useState<'before' | 'after' | null>(null)
   const pickerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -70,10 +73,38 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
   const hasBoss = combatant.legendary_max > 0 || combatant.legres_max > 0 || combatant.recharges.length > 0
   const showSheet = hasStatblockContent(combatant.statblock)
 
+  // Dragging the rank number reorders the fight (mostly to break ties).
+  const dragHandle = {
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.setData(DRAG_TYPE, combatant.id)
+      e.dataTransfer.effectAllowed = 'move'
+    },
+    title: 'Drag to reorder'
+  }
+  const dropZone = {
+    onDragOver: (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+      e.preventDefault()
+      const box = e.currentTarget.getBoundingClientRect()
+      setDropAt(e.clientY < box.top + box.height / 2 ? 'before' : 'after')
+    },
+    onDragLeave: () => setDropAt(null),
+    onDrop: (e: React.DragEvent) => {
+      const id = e.dataTransfer.getData(DRAG_TYPE)
+      if (id && id !== combatant.id && dropAt) onMove(id, combatant.id, dropAt)
+      setDropAt(null)
+    }
+  }
+  const dropLine = dropAt && (
+    <span className={`absolute left-0 right-0 h-[2px] bg-amber-400 pointer-events-none ${dropAt === 'before' ? '-top-[5px]' : '-bottom-[5px]'}`} />
+  )
+
   // ── Lair actions: not a creature, just a reminder that the place acts ────
   if (combatant.is_lair) {
     return (
-      <div className={`relative border transition-colors ${isCurrent ? 'bg-amber-500/10 border-amber-500/50' : 'bg-surface-raised border-border'}`}>
+      <div {...dropZone} className={`relative border transition-colors ${isCurrent ? 'bg-amber-500/10 border-amber-500/50' : 'bg-surface-raised border-border'}`}>
+        {dropLine}
         {isCurrent && <span className="absolute left-0 top-0 bottom-0 w-[3px]" style={{ background: 'var(--gradient-brand)' }} />}
         <div className="flex items-center gap-3 px-3 py-2.5">
           <div className={`w-7 h-7 flex-shrink-0 flex items-center justify-center text-xs font-bold ${isCurrent ? 'bg-amber-500 text-white' : 'bg-surface-overlay text-slate-400'}`}>{rank}</div>
@@ -163,15 +194,18 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
 
   return (
     <div
+      {...dropZone}
       className={`relative border transition-colors ${
         isCurrent ? 'bg-amber-500/10 border-amber-500/50' : 'bg-surface-raised border-border hover:border-slate-700'
-      } ${isDown && !isParty ? 'opacity-50 grayscale' : ''}`}
+      } ${combatant.hidden ? 'border-dashed' : ''} ${isDown && !isParty ? 'opacity-50 grayscale' : ''}`}
     >
+      {dropLine}
       {isCurrent && <span className="absolute left-0 top-0 bottom-0 w-[3px]" style={{ background: 'var(--gradient-brand)' }} />}
 
       <div className="flex items-center gap-3 px-3 py-2.5">
         <div
-          className={`w-7 h-7 flex-shrink-0 flex items-center justify-center text-xs font-bold ${
+          {...dragHandle}
+          className={`w-7 h-7 flex-shrink-0 flex items-center justify-center text-xs font-bold cursor-grab active:cursor-grabbing ${
             isCurrent ? 'bg-amber-500 text-white' : 'bg-surface-overlay text-slate-400'
           }`}
         >
@@ -181,12 +215,39 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             {isCompanion && <PawPrint size={12} className="text-teal-300 flex-shrink-0" />}
-            <span className={`text-sm font-medium truncate ${isCompanion ? 'text-teal-300' : isParty ? 'text-sky-300' : 'text-rose-300'}`}>
-              {combatant.name}
-            </span>
+            {isMonster ? (
+              <InlineValue
+                value={combatant.name}
+                numeric={false}
+                title="Click to rename"
+                className="text-sm font-medium truncate text-rose-300 text-left"
+                inputClassName="w-40 text-sm !text-left"
+                onCommit={(t) => { if (t.trim()) onUpdate(combatant.id, { name: t.trim() }, `Rename ${combatant.name}`) }}
+              />
+            ) : (
+              <span className={`text-sm font-medium truncate ${isCompanion ? 'text-teal-300' : 'text-sky-300'}`}>{combatant.name}</span>
+            )}
             {isCompanion && ownerName && <span className="text-[10px] text-slate-500 flex-shrink-0 truncate">{ownerName}'s</span>}
             {isDown && <Skull size={12} className="text-slate-400 flex-shrink-0" />}
-            {combatant.ac != null && <span className="text-xs text-slate-500 flex-shrink-0">AC {combatant.ac}</span>}
+            <span className="text-xs text-slate-500 flex-shrink-0">
+              AC{' '}
+              {locked ? (
+                combatant.ac ?? '—'
+              ) : (
+                <InlineValue value={combatant.ac} title="Armor Class — click to change" inputClassName="w-10 text-xs"
+                  onCommit={(t) => onUpdate(combatant.id, { ac: toNumberOrNull(t) })} />
+              )}
+            </span>
+            {isMonster && (
+              <button
+                onClick={() => onUpdate(combatant.id, { hidden: !combatant.hidden }, `${combatant.hidden ? 'Reveal' : 'Hide'} ${combatant.name}`)}
+                className={`flex-shrink-0 transition-colors ${combatant.hidden ? 'text-amber-300' : 'text-slate-700 hover:text-slate-300'}`}
+                title={combatant.hidden ? 'Hidden from the table display — click to reveal' : 'Shown on the table display — click to hide'}
+              >
+                {combatant.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
+              </button>
+            )}
+            {combatant.hidden && <span className="text-[10px] uppercase tracking-wider text-amber-300/70 flex-shrink-0">hidden</span>}
             {isParty && !isCompanion && live && !live.online && (
               <span className="text-[10px] uppercase tracking-wider text-slate-600 flex-shrink-0">offline</span>
             )}
@@ -207,7 +268,7 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
               <p className={`text-[10px] uppercase tracking-wider ${dead ? 'text-red-500' : stable ? 'text-emerald-400' : 'text-red-400'}`}>
                 {dead ? 'Dead' : stable ? 'Stable' : 'Dying'} · saves ✓{live.death_save_successes ?? 0} ✗{live.death_save_failures ?? 0}
               </p>
-              {STABILISE_READY && !dead && !stable && live.online && (
+              {!dead && !stable && live.online && (
                 <button
                   onClick={async () => onState(await window.api.encounter.stabilize(combatant.id))}
                   className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] uppercase tracking-wider border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 transition-colors"
@@ -390,7 +451,7 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
         {/* HP */}
         <div className="flex flex-col items-stretch gap-1 flex-shrink-0 w-32">
           <div className="flex items-center justify-between gap-1">
-            {isMonster ? (
+            {!locked ? (
               <input
                 className="w-12 text-center text-xs bg-surface-overlay border border-border px-1 py-0.5 text-slate-200 focus:outline-none focus:border-amber-500/50"
                 value={hpCurrent}
@@ -401,11 +462,22 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
                 title="Current HP"
               />
             ) : (
-              <span className="text-xs text-slate-200 w-12 text-center" title={playerLive || isCompanion ? "Live from the player's sheet" : 'Last known'}>
+              <span className="text-xs text-slate-200 w-12 text-center" title="Live from the player's sheet">
                 {combatant.hp_current ?? '—'}
               </span>
             )}
-            <span className="text-xs text-slate-600">/ {combatant.hp_max ?? '—'}</span>
+            <span className="text-xs text-slate-600">
+              /{' '}
+              {locked ? (
+                combatant.hp_max ?? '—'
+              ) : (
+                <InlineValue value={combatant.hp_max} title="Max HP — click to change" inputClassName="w-12 text-xs"
+                  onCommit={(t) => {
+                    const max = toNumberOrNull(t)
+                    onUpdate(combatant.id, combatant.hp_current == null ? { hp_max: max, hp_current: max } : { hp_max: max })
+                  }} />
+              )}
+            </span>
             {live && live.hp_temp > 0 && !isCompanion && <span className="text-[10px] text-sky-400">+{live.hp_temp}</span>}
           </div>
           {hpPct != null && (
@@ -456,7 +528,7 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
         {/* Initiative */}
         <div className="flex flex-col items-center flex-shrink-0 w-12">
           <div className="flex items-center gap-0.5">
-            {(isMonster || isCompanion) && (
+            {!(playerLive) && (
               <button
                 onClick={rollInitiative}
                 title={`Roll d20 ${combatant.init_mod >= 0 ? '+' : ''}${combatant.init_mod}`}
@@ -465,15 +537,18 @@ export function CombatantRow({ combatant, rank, isCurrent, live, ownerName, atta
                 <Dices size={12} />
               </button>
             )}
-            <span className={`text-sm w-6 text-center inline-block ${combatant.initiative != null ? 'text-slate-200 font-medium' : 'text-slate-600'}`}>
-              {combatant.initiative ?? '—'}
-            </span>
+            <InlineValue
+              value={combatant.initiative}
+              title="Initiative — click to type it in"
+              className={`text-sm min-w-6 text-center ${combatant.initiative != null ? 'text-slate-200 font-medium' : 'text-amber-300/80'}`}
+              inputClassName="w-10 text-sm"
+              onCommit={(t) => onUpdate(combatant.id, { initiative: toNumberOrNull(t) }, `Initiative for ${combatant.name}`)}
+            />
           </div>
-          {(isMonster || isCompanion) && (
-            <span className="text-[9px] uppercase tracking-wider text-slate-600">
-              {combatant.init_mod >= 0 ? '+' : ''}{combatant.init_mod}
-            </span>
-          )}
+          <span className="text-[9px] uppercase tracking-wider text-slate-600">
+            <InlineValue value={`${combatant.init_mod >= 0 ? '+' : ''}${combatant.init_mod}`} title="Initiative modifier — click to change" inputClassName="w-9 text-[10px]"
+              onCommit={(t) => onUpdate(combatant.id, { init_mod: toNumberOrNull(t) ?? 0 })} />
+          </span>
         </div>
 
         <button

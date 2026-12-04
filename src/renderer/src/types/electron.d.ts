@@ -20,8 +20,16 @@ interface ElectronAPI {
     saveMember: (member: Partial<PartyMember> & { name: string }) => Promise<PartyMember>
     deleteMember: (id: string) => Promise<void>
     updateResources: (id: string, resources: Resource[]) => Promise<void>
+    unlink: (id: string) => Promise<PartyMember>
     getReputation: (memberId: string) => Promise<Reputation[]>
     setReputation: (memberId: string, factionId: string, score: number) => Promise<void>
+  }
+  graph: {
+    positions: () => Promise<{ card_id: string; x: number; y: number }[]>
+    savePositions: (list: { card_id: string; x: number; y: number }[]) => Promise<void>
+    reset: () => Promise<void>
+    link: (fromId: string, toId: string) => Promise<void>
+    unlink: (aId: string, bId: string) => Promise<void>
   }
   search: {
     query: (q: string) => Promise<SearchResult[]>
@@ -73,7 +81,7 @@ interface ElectronAPI {
       name: string; hp_max?: number; ac?: number; initiative?: number; init_mod?: number; xp?: number
       count?: number; rollInitiative?: boolean; grouped?: boolean
       legendary_actions?: number; legendary_resistances?: number; recharges?: { name: string; min: number }[]
-      lair?: boolean; statblock?: unknown
+      lair?: boolean; statblock?: unknown; hidden?: boolean
     }) => Promise<EncounterState>
     addLair: (ownerName?: string) => Promise<EncounterState>
     requestInitiative: (opts?: { all?: boolean }) => Promise<{ asked: number }>
@@ -82,6 +90,11 @@ interface ElectronAPI {
     spendLegendary: (id: string, cost?: number) => Promise<EncounterState>
     useLegendaryResistance: (id: string) => Promise<EncounterState>
     setRecharge: (id: string, rechargeId: string, ready: boolean) => Promise<EncounterState>
+    begin: () => Promise<EncounterState>
+    applyArea: (amount: number, targets: { id: string; mode: 'normal' | 'half' | 'double' | 'none' }[], sourceId?: string | null) => Promise<EncounterState>
+    setInitiatives: (list: { id: string; initiative: number | null }[]) => Promise<EncounterState>
+    move: (id: string, targetId: string, place: 'before' | 'after') => Promise<EncounterState>
+    removeDefeated: () => Promise<EncounterState>
     undo: () => Promise<EncounterState>
     redo: () => Promise<EncounterState>
     saveCurrent: (name: string) => Promise<{ id: string; entries: number }>
@@ -93,7 +106,7 @@ interface ElectronAPI {
     addPartyMember: (memberId: string) => Promise<EncounterState>
     updateCombatant: (
       id: string,
-      changes: Partial<Pick<Combatant, 'hp_current' | 'hp_max' | 'conditions' | 'effects' | 'concentrating' | 'concentration_spell' | 'initiative' | 'init_mod' | 'xp' | 'name' | 'ac' | 'legendary_max' | 'legendary_current' | 'legres_max' | 'legres_current' | 'recharges'>>,
+      changes: Partial<Pick<Combatant, 'hp_current' | 'hp_max' | 'conditions' | 'effects' | 'concentrating' | 'concentration_spell' | 'initiative' | 'init_mod' | 'xp' | 'name' | 'ac' | 'legendary_max' | 'legendary_current' | 'legres_max' | 'legres_current' | 'recharges' | 'hidden'>>,
       label?: string
     ) => Promise<EncounterState>
     removeCombatant: (id: string) => Promise<EncounterState>

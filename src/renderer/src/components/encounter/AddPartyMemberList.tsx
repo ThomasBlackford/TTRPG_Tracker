@@ -23,6 +23,10 @@ export function AddPartyMemberList({ available, onAdd }: Props) {
           >
             <UserPlus size={14} className="flex-shrink-0" />
             <span className="truncate">{m.name}</span>
+            <span className="ml-auto text-[10px] text-slate-500 flex-shrink-0">
+              {m.hp_max != null ? `${m.hp_current ?? m.hp_max}/${m.hp_max} HP` : ''}
+              {!m.active ? ' · benched' : ''}
+            </span>
           </button>
         ))}
       </div>

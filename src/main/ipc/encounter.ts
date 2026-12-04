@@ -38,6 +38,7 @@ interface CombatantRow {
   owner_client_id: string | null
   concentration_spell: string
   statblock: string
+  hidden: number
 }
 
 interface StateRow {
@@ -46,14 +47,19 @@ interface StateRow {
   round: number
   current_index: number
   log_id: string
+  started: number // 0 while initiative is still being gathered
 }
 
 interface PartyMemberRow {
   id: string
   name: string
   client_id: string | null
-  initiative: number | null
   sort_order: number
+  hp_current: number | null
+  hp_max: number | null
+  ac: number | null
+  init_mod: number
+  active: number
 }
 
 // A timed effect on a creature ("Hold Person — 10 rounds"). Counts down at the
@@ -87,6 +93,7 @@ export interface MonsterInit {
   recharges?: { name: string; min: number }[]
   lair?: boolean
   statblock?: unknown
+  hidden?: boolean // keep off the table display until revealed
 }
 
 function getSortedCombatants(db: Db): CombatantRow[] {
@@ -120,6 +127,7 @@ function buildState(db: Db) {
     isActive: (stateRow?.is_active ?? 0) === 1,
     round: stateRow?.round ?? 1,
     currentIndex: stateRow?.current_index ?? 0,
+    started: (stateRow?.started ?? 0) === 1,
     undo: undoInfo(),
     combatants: rows.map((r) => ({
       ...r,
@@ -129,6 +137,7 @@ function buildState(db: Db) {
       concentrating: r.concentrating === 1,
       recharges: parseJson<Recharge[]>(r.recharges, []),
       is_lair: r.is_lair === 1,
+      hidden: r.hidden === 1,
       statblock: r.statblock ? parseJson<unknown>(r.statblock, null) : null,
       clientId: r.owner_client_id ?? clientIdFor(db, r.party_member_id)
     }))
@@ -149,16 +158,21 @@ function clientIdFor(db: Db, partyMemberId: string | null): string | null {
 // elsewhere, like a party member's HP changing because their own Companion
 // app synced a new value while an encounter is active.
 function broadcastEncounterUpdate(db: Db) {
+  persistPartyHp(db)
   const state = buildState(db)
 
   const presentationWin = getPresentationWin()
   if (presentationWin && !presentationWin.isDestroyed()) {
+    // The lair entry is a DM reminder, and hidden creatures haven't been
+    // revealed: the table sees neither.
+    const visible = state.combatants.filter((c) => !c.is_lair && !c.hidden)
+    const currentId = state.started ? state.combatants[state.currentIndex]?.id : undefined
     const safeState = {
       ...state,
-      combatants: state.combatants
-        // The lair entry is a DM reminder, not a creature the table sees.
-        .filter((c) => !c.is_lair)
-        .map((c) => (c.type === 'monster' ? { ...c, hp_current: null, hp_max: null, statblock: null } : { ...c, statblock: null }))
+      currentIndex: visible.findIndex((c) => c.id === currentId),
+      combatants: visible.map((c) =>
+        c.type === 'monster' ? { ...c, hp_current: null, hp_max: null, statblock: null } : { ...c, statblock: null }
+      )
     }
     presentationWin.webContents.send('encounter:update', safeState)
   }
@@ -169,17 +183,59 @@ function broadcastEncounterUpdate(db: Db) {
   }
 }
 
-// A party member's HP lives entirely in the sync snapshot, not in
-// party_members — so adding someone to an encounter (or starting one) needs
-// to pull whatever the server already has for them right now. Without this,
-// anyone who synced a while ago and hasn't touched their sheet since would
-// show up with blank HP until their next unrelated update.
-function getLiveHp(clientId: string | null): { hp_current: number | null; hp_max: number | null } {
-  if (!clientId) return { hp_current: null, hp_max: null }
-  const live = getPlayers().find((p) => p.clientId === clientId)
-  return live
-    ? { hp_current: live.snapshot.hp_current, hp_max: live.snapshot.hp_max }
-    : { hp_current: null, hp_max: null }
+// A connected player's own sheet is the truth; for anyone else the DM's stored
+// stats are used, so a fight can be run with nobody connected at all.
+function memberVitals(m: PartyMemberRow): { hp_current: number | null; hp_max: number | null; ac: number | null } {
+  const live = m.client_id && isPlayerOnline(m.client_id) ? getPlayers().find((p) => p.clientId === m.client_id) : undefined
+  return {
+    hp_current: live?.snapshot.hp_current ?? m.hp_current ?? m.hp_max,
+    hp_max: live?.snapshot.hp_max ?? m.hp_max,
+    ac: live?.snapshot.ac ?? m.ac
+  }
+}
+
+// Whatever happens to an offline character in a fight (damage, healing, undo)
+// carries over to the next one.
+function persistPartyHp(db: Db): void {
+  const rows = db
+    .prepare("SELECT party_member_id, hp_current, hp_max, ac FROM encounter_combatants WHERE type='party' AND party_member_id IS NOT NULL AND companion_id IS NULL")
+    .all() as { party_member_id: string; hp_current: number | null; hp_max: number | null; ac: number | null }[]
+  for (const r of rows) {
+    const clientId = clientIdFor(db, r.party_member_id)
+    if (clientId && isPlayerOnline(clientId)) continue
+    db.prepare('UPDATE party_members SET hp_current=COALESCE(?, hp_current), hp_max=COALESCE(?, hp_max), ac=COALESCE(?, ac) WHERE id=?').run(
+      r.hp_current, r.hp_max, r.ac, r.party_member_id
+    )
+  }
+}
+
+function insertPartyMember(db: Db, m: PartyMemberRow, order: number): void {
+  const v = memberVitals(m)
+  db.prepare(
+    `INSERT INTO encounter_combatants (id, name, type, party_member_id, hp_current, hp_max, ac, initiative, init_mod, sort_order, conditions)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+  ).run(uuidv4(), m.name, 'party', m.id, v.hp_current, v.hp_max, v.ac, null, m.init_mod ?? 0, order, '[]')
+}
+
+const MEMBER_COLS = 'id, name, client_id, sort_order, hp_current, hp_max, ac, init_mod, active'
+
+// Once the fight is under way, whose turn it is belongs to a creature, not a
+// position: entering a late initiative or adding reinforcements must not hand
+// the turn to someone else.
+function keepingTurn<T>(db: Db, change: () => T): T {
+  const state = getStateRow(db)
+  const currentId = state?.started ? getSortedCombatants(db)[state.current_index]?.id : undefined
+  const out = change()
+  if (state?.started) {
+    const after = getSortedCombatants(db)
+    const found = after.findIndex((c) => c.id === currentId)
+    // If the current creature is gone, whoever slid into its place is up.
+    const index = found >= 0 ? found : state.current_index < after.length ? state.current_index : 0
+    db.prepare('UPDATE encounter_state SET current_index=? WHERE id=1').run(index)
+  } else {
+    db.prepare('UPDATE encounter_state SET current_index=0 WHERE id=1').run()
+  }
+  return out
 }
 
 function d20(): number {
@@ -274,19 +330,14 @@ function startEncounter(db: Db): void {
   setLogGroup(gid)
   resetUndo()
 
+  // Benched characters sit this one out. Initiative starts blank: last fight's
+  // numbers would only be wrong.
   const members = db
-    .prepare('SELECT id, name, client_id, initiative, sort_order FROM party_members ORDER BY sort_order')
+    .prepare(`SELECT ${MEMBER_COLS} FROM party_members WHERE active = 1 ORDER BY sort_order`)
     .all() as PartyMemberRow[]
 
   const auto = autoInitiative()
-  members.forEach((m, i) => {
-    const { hp_current, hp_max } = getLiveHp(m.client_id)
-    // Players who are online roll fresh; last fight's number would be stale.
-    const fresh = auto && !!m.client_id && isPlayerOnline(m.client_id)
-    db.prepare(
-      'INSERT INTO encounter_combatants (id, name, type, party_member_id, hp_current, hp_max, initiative, sort_order, conditions) VALUES (?,?,?,?,?,?,?,?,?)'
-    ).run(uuidv4(), m.name, 'party', m.id, hp_current, hp_max, fresh ? null : (m.initiative ?? null), i, '[]')
-  })
+  members.forEach((m, i) => insertPartyMember(db, m, i))
   for (const m of members) addCompanionsFor(db, m.client_id)
 
   logEvent('combat', 'Encounter started.', { title: 'Encounter' })
@@ -325,8 +376,8 @@ function insertMonsters(db: Db, data: MonsterInit): void {
     db.prepare(
       `INSERT INTO encounter_combatants
        (id, name, type, hp_current, hp_max, ac, initiative, sort_order, conditions, init_mod, xp,
-        legendary_max, legendary_current, legres_max, legres_current, recharges, statblock)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        legendary_max, legendary_current, legres_max, legres_current, recharges, statblock, hidden)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(
       uuidv4(),
       numbered ? `${data.name.trim()} ${existingSame + i + 1}` : data.name.trim(),
@@ -339,7 +390,7 @@ function insertMonsters(db: Db, data: MonsterInit): void {
       '[]',
       mod,
       data.xp ?? 0,
-      legendary, legendary, legRes, legRes, JSON.stringify(recharges), statblock
+      legendary, legendary, legRes, legRes, JSON.stringify(recharges), statblock, data.hidden ? 1 : 0
     )
   }
   logEvent('combat', `${qty > 1 ? `${qty} × ` : ''}${data.name.trim()} joined the fight.`)
@@ -423,24 +474,26 @@ export function syncFromSnapshot(partyMemberId: string, clientId: string, snapsh
     for (const cond of prevConditions) if (!conditions.includes(cond)) logEvent('condition', `${c.name} is no longer ${cond}.`)
   }
 
-  // Companions: keep HP/AC/name in step, bring in newly summoned ones, drop
-  // dismissed ones.
-  const companions = snapshot.companions ?? []
-  const mine = db.prepare('SELECT * FROM encounter_combatants WHERE owner_client_id = ? AND companion_id IS NOT NULL').all(clientId) as CombatantRow[]
-  for (const row of mine) {
-    const live = companions.find((x) => x.id === row.companion_id)
-    if (!live || !live.active) {
-      db.prepare('DELETE FROM encounter_combatants WHERE id=?').run(row.id)
-      db.prepare('DELETE FROM map_tokens WHERE combatant_id=?').run(row.id)
-      logEvent('combat', `${row.name} leaves the fight.`)
-    } else {
-      db.prepare('UPDATE encounter_combatants SET name=?, hp_current=?, hp_max=?, ac=? WHERE id=?').run(
-        live.name, live.hp_current, live.hp_max, live.ac, row.id
-      )
-      if (live.hp_current != null && live.hp_current <= 0 && row.hp_current != null && row.hp_current > 0) logEvent('death', `${live.name} dropped to 0 HP.`)
+  keepingTurn(db, () => {
+    // Companions: keep HP/AC/name in step, bring in newly summoned ones, drop
+    // dismissed ones.
+    const companions = snapshot.companions ?? []
+    const mine = db.prepare('SELECT * FROM encounter_combatants WHERE owner_client_id = ? AND companion_id IS NOT NULL').all(clientId) as CombatantRow[]
+    for (const row of mine) {
+      const live = companions.find((x) => x.id === row.companion_id)
+      if (!live || !live.active) {
+        db.prepare('DELETE FROM encounter_combatants WHERE id=?').run(row.id)
+        db.prepare('DELETE FROM map_tokens WHERE combatant_id=?').run(row.id)
+        logEvent('combat', `${row.name} leaves the fight.`)
+      } else {
+        db.prepare('UPDATE encounter_combatants SET name=?, hp_current=?, hp_max=?, ac=? WHERE id=?').run(
+          live.name, live.hp_current, live.hp_max, live.ac, row.id
+        )
+        if (live.hp_current != null && live.hp_current <= 0 && row.hp_current != null && row.hp_current > 0) logEvent('death', `${live.name} dropped to 0 HP.`)
+      }
     }
-  }
-  if (c) addCompanionsFor(db, clientId)
+    if (c) addCompanionsFor(db, clientId)
+  })
 
   broadcastEncounterUpdate(db)
 }
@@ -453,9 +506,113 @@ export function applyInitiativeRoll(roll: RollResult): void {
   db.prepare('UPDATE party_members SET initiative = ? WHERE id = ?').run(roll.total, member.id)
   const state = getStateRow(db)
   if (state?.is_active === 1) {
-    db.prepare("UPDATE encounter_combatants SET initiative=? WHERE party_member_id=? AND companion_id IS NULL").run(roll.total, member.id)
+    keepingTurn(db, () =>
+      db.prepare("UPDATE encounter_combatants SET initiative=? WHERE party_member_id=? AND companion_id IS NULL").run(roll.total, member.id)
+    )
     broadcastEncounterUpdate(db)
   }
+}
+
+// ── Start of a turn ─────────────────────────────────────────────────────────
+
+// Legendary actions refresh, spent recharge abilities roll to come back, and a
+// lair entry announces itself.
+function startOfTurn(db: Db, incoming: CombatantRow | undefined) {
+  const recharged: { name: string; ability: string; roll: number; ready: boolean }[] = []
+  let lair: string | null = null
+  if (!incoming) return { recharged, lair }
+  logEvent('turn', `${incoming.name}'s turn.`)
+  if (incoming.is_lair) {
+    lair = incoming.name
+    logEvent('boss', `Lair actions (${incoming.name}).`)
+  }
+  if (incoming.legendary_max > 0 && incoming.legendary_current !== incoming.legendary_max) {
+    db.prepare('UPDATE encounter_combatants SET legendary_current=legendary_max WHERE id=?').run(incoming.id)
+  }
+  const list = parseJson<Recharge[]>(incoming.recharges, [])
+  let changed = false
+  for (const r of list) {
+    if (r.ready) continue
+    const roll = d6()
+    const ready = roll >= r.min
+    recharged.push({ name: incoming.name, ability: r.name, roll, ready })
+    logEvent('boss', `${incoming.name} rolled ${roll} to recharge ${r.name}${ready ? ' — recharged!' : '.'}`)
+    if (ready) { r.ready = true; changed = true }
+  }
+  if (changed) db.prepare('UPDATE encounter_combatants SET recharges=? WHERE id=?').run(JSON.stringify(list), incoming.id)
+  return { recharged, lair }
+}
+
+// ── Damage and healing ──────────────────────────────────────────────────────
+
+type DamageMode = 'normal' | 'half' | 'double'
+
+interface HpOutcome {
+  undoCmds: PlayerCmd[]
+  redoCmds: PlayerCmd[]
+  note?: string
+  concentrationCheck?: { combatantId: string; name: string; spell: string; dc: number; clientId: string | null }
+}
+
+// A party member whose app is connected gets the change pushed to their sheet
+// (their snapshot then flows back and updates this row, so both sides stay one
+// source of truth); monsters and offline players are adjusted here directly.
+function changeHp(db: Db, c: CombatantRow, amount: number, mode: DamageMode, sourceId?: string | null): HpOutcome {
+  const out: HpOutcome = { undoCmds: [], redoCmds: [] }
+  const isDamage = amount < 0
+  const scaled = isDamage
+    ? -Math.max(0, Math.floor(Math.abs(amount) * (mode === 'half' ? 0.5 : mode === 'double' ? 2 : 1)))
+    : amount
+  if (scaled === 0) {
+    out.note = 'Resisted to 0 damage.'
+    return out
+  }
+
+  const source = sourceId && sourceId !== c.id ? (db.prepare('SELECT name FROM encounter_combatants WHERE id=?').get(sourceId) as { name: string } | undefined)?.name : undefined
+  const dmgText = `${Math.abs(scaled)}${mode === 'half' ? ' (halved)' : mode === 'double' ? ' (doubled)' : ''}`
+
+  const ownerId = c.companion_id ? c.owner_client_id : clientIdFor(db, c.party_member_id)
+  let wentDown = false
+  if (ownerId && isPlayerOnline(ownerId)) {
+    const cmd = c.companion_id
+      ? ({ cmd: 'companion_hp', companionId: c.companion_id, amount: scaled } as const)
+      : ({ cmd: 'hp_delta', amount: scaled } as const)
+    sendCommand(ownerId, cmd)
+    lastDmHp.set(ownerId, Date.now())
+    const inverse = c.companion_id
+      ? ({ cmd: 'companion_hp', companionId: c.companion_id, amount: -scaled } as const)
+      : ({ cmd: 'hp_delta', amount: -scaled } as const)
+    out.redoCmds.push({ clientId: ownerId, command: cmd })
+    out.undoCmds.push({ clientId: ownerId, command: inverse })
+    out.note = `${isDamage ? 'Damage' : 'Healing'} sent to ${c.name}'s sheet.`
+  } else {
+    const base = c.hp_current ?? 0
+    let next = base + scaled
+    next = Math.max(0, next)
+    if (c.hp_max != null) next = Math.min(c.hp_max, next)
+    db.prepare('UPDATE encounter_combatants SET hp_current=? WHERE id=?').run(next, c.id)
+    wentDown = base > 0 && next <= 0
+    if (wentDown && c.concentrating === 1) {
+      // Dropping to 0 ends concentration outright — no save to make.
+      db.prepare("UPDATE encounter_combatants SET concentrating=0, concentration_spell='' WHERE id=?").run(c.id)
+    }
+  }
+
+  logEvent(
+    isDamage ? 'damage' : 'heal',
+    isDamage
+      ? `${source ? `${source} hit ` : ''}${c.name} for ${dmgText} damage.`
+      : `${c.name} healed ${Math.abs(scaled)}.`,
+    { amount: Math.abs(scaled), target: c.name, source: source ?? null }
+  )
+  if (wentDown) logEvent('death', c.type === 'monster' ? `${c.name} was defeated.` : `${c.name} dropped to 0 HP.`)
+
+  if (isDamage && c.concentrating === 1 && !wentDown) {
+    const dc = Math.max(10, Math.floor(Math.abs(scaled) / 2))
+    out.concentrationCheck = { combatantId: c.id, name: c.name, spell: c.concentration_spell, dc, clientId: ownerId && isPlayerOnline(ownerId) ? ownerId : null }
+    out.note = `${c.name} is concentrating — Constitution save, DC ${dc}.`
+  }
+  return out
 }
 
 export function registerEncounterHandlers(): void {
@@ -493,9 +650,7 @@ export function registerEncounterHandlers(): void {
 
   ipcMain.handle('encounter:addPartyMember', (_e, memberId: string) => {
     const db = getDb()
-    const member = db
-      .prepare('SELECT id, name, client_id, initiative FROM party_members WHERE id=?')
-      .get(memberId) as PartyMemberRow | undefined
+    const member = db.prepare(`SELECT ${MEMBER_COLS} FROM party_members WHERE id=?`).get(memberId) as PartyMemberRow | undefined
     if (!member) return buildState(db)
 
     const exists = db
@@ -507,13 +662,11 @@ export function registerEncounterHandlers(): void {
     const count = (
       db.prepare('SELECT COUNT(*) as c FROM encounter_combatants').get() as { c: number }
     ).c
-    const { hp_current, hp_max } = getLiveHp(member.client_id)
-    const fresh = autoInitiative() && !!member.client_id && isPlayerOnline(member.client_id)
-    db.prepare(
-      'INSERT INTO encounter_combatants (id, name, type, party_member_id, hp_current, hp_max, initiative, sort_order, conditions) VALUES (?,?,?,?,?,?,?,?,?)'
-    ).run(uuidv4(), member.name, 'party', member.id, hp_current, hp_max, fresh ? null : (member.initiative ?? null), count, '[]')
-    addCompanionsFor(db, member.client_id)
-    if (fresh) requestInitiative(db, true)
+    keepingTurn(db, () => {
+      insertPartyMember(db, member, count)
+      addCompanionsFor(db, member.client_id)
+    })
+    if (autoInitiative() && member.client_id && isPlayerOnline(member.client_id)) requestInitiative(db, true)
     logEvent('combat', `${member.name} joined the fight.`)
     pushUndo({ label: `Add ${member.name}`, before })
 
@@ -525,7 +678,7 @@ export function registerEncounterHandlers(): void {
   ipcMain.handle('encounter:addMonster', (_e, data: MonsterInit) => {
     const db = getDb()
     const before = takeSnapshot(db)
-    insertMonsters(db, data)
+    keepingTurn(db, () => insertMonsters(db, data))
     pushUndo({ label: `Add ${data.name.trim()}`, before })
     const state = buildState(db)
     broadcastEncounterUpdate(db)
@@ -537,7 +690,7 @@ export function registerEncounterHandlers(): void {
     const db = getDb()
     const before = takeSnapshot(db)
     const count = (db.prepare('SELECT COUNT(*) as c FROM encounter_combatants').get() as { c: number }).c
-    insertLair(db, (ownerName ?? 'Lair').trim() || 'Lair', count)
+    keepingTurn(db, () => insertLair(db, (ownerName ?? 'Lair').trim() || 'Lair', count))
     pushUndo({ label: 'Add lair actions', before })
     const state = buildState(db)
     broadcastEncounterUpdate(db)
@@ -551,17 +704,19 @@ export function registerEncounterHandlers(): void {
     const before = takeSnapshot(db)
     const monsters = getSortedCombatants(db).filter((c) => c.type === 'monster' && !c.is_lair && (opts.force || c.initiative == null))
     const groupRolls = new Map<string, number>()
-    for (const m of monsters) {
-      let roll: number
-      if (opts.grouped) {
-        const key = baseName(m.name)
-        if (!groupRolls.has(key)) groupRolls.set(key, d20())
-        roll = groupRolls.get(key)! + m.init_mod
-      } else {
-        roll = d20() + m.init_mod
+    keepingTurn(db, () => {
+      for (const m of monsters) {
+        let roll: number
+        if (opts.grouped) {
+          const key = baseName(m.name)
+          if (!groupRolls.has(key)) groupRolls.set(key, d20())
+          roll = groupRolls.get(key)! + m.init_mod
+        } else {
+          roll = d20() + m.init_mod
+        }
+        db.prepare('UPDATE encounter_combatants SET initiative=? WHERE id=?').run(roll, m.id)
       }
-      db.prepare('UPDATE encounter_combatants SET initiative=? WHERE id=?').run(roll, m.id)
-    }
+    })
     if (monsters.length) pushUndo({ label: 'Roll monster initiative', before })
     const state = buildState(db)
     broadcastEncounterUpdate(db)
@@ -599,6 +754,7 @@ export function registerEncounterHandlers(): void {
         legres_max: number
         legres_current: number
         recharges: Recharge[]
+        hidden: boolean
       }>,
       label?: string
     ) => {
@@ -632,10 +788,21 @@ export function registerEncounterHandlers(): void {
       const resCur = Math.min(resMax, num('legres_current'))
       const recharges = 'recharges' in changes ? JSON.stringify(changes.recharges ?? []) : existing.recharges
 
-      db.prepare(
-        `UPDATE encounter_combatants SET name=?, hp_current=?, hp_max=?, conditions=?, effects=?, concentrating=?, concentration_spell=?,
-         initiative=?, init_mod=?, xp=?, ac=?, legendary_max=?, legendary_current=?, legres_max=?, legres_current=?, recharges=? WHERE id=?`
-      ).run(name, hp, hpMax, conditions, effects, concentrating, spell, initiative, initMod, xp, ac, legMax, legCur, resMax, resCur, recharges, id)
+      const hidden = 'hidden' in changes ? (changes.hidden ? 1 : 0) : existing.hidden
+
+      keepingTurn(db, () =>
+        db.prepare(
+          `UPDATE encounter_combatants SET name=?, hp_current=?, hp_max=?, conditions=?, effects=?, concentrating=?, concentration_spell=?,
+           initiative=?, init_mod=?, xp=?, ac=?, legendary_max=?, legendary_current=?, legres_max=?, legres_current=?, recharges=?, hidden=? WHERE id=?`
+        ).run(name, hp, hpMax, conditions, effects, concentrating, spell, initiative, initMod, xp, ac, legMax, legCur, resMax, resCur, recharges, hidden, id)
+      )
+      if (hidden !== existing.hidden) {
+        // Its map token hides and reveals with it.
+        const maps = db.prepare('SELECT DISTINCT map_id FROM map_tokens WHERE combatant_id=?').all(id) as { map_id: string }[]
+        db.prepare('UPDATE map_tokens SET hidden=? WHERE combatant_id=?').run(hidden, id)
+        for (const m of maps) pushTokensToPlayers(m.map_id)
+        logEvent('combat', hidden ? `${name} slipped out of sight.` : `${name} is revealed.`)
+      }
 
       // What's worth a line in the log.
       if ('conditions' in changes) {
@@ -660,79 +827,129 @@ export function registerEncounterHandlers(): void {
     }
   )
 
-  // Damage or healing from the DM. A party member whose app is connected gets
-  // it pushed to their sheet (their snapshot then flows back and updates this
-  // row, so both sides stay one source of truth); monsters and offline
-  // players are adjusted here directly. `sourceId` is who dealt it, for the log.
+  // Damage or healing from the DM. `sourceId` is who dealt it, for the log.
   ipcMain.handle(
     'encounter:applyHp',
-    (_e, id: string, amount: number, mode: 'normal' | 'half' | 'double' = 'normal', sourceId?: string | null) => {
+    (_e, id: string, amount: number, mode: DamageMode = 'normal', sourceId?: string | null) => {
       const db = getDb()
       const c = db.prepare('SELECT * FROM encounter_combatants WHERE id=?').get(id) as CombatantRow | undefined
       if (!c || !Number.isFinite(amount) || amount === 0) return { ...buildState(db), note: undefined as string | undefined }
+      const before = takeSnapshot(db)
+      const r = changeHp(db, c, amount, mode, sourceId)
+      if (r.note === 'Resisted to 0 damage.') return { ...buildState(db), note: r.note as string | undefined }
+      pushUndo({ label: `${amount < 0 ? 'Damage' : 'Heal'} ${c.name}`, before, undoCmds: r.undoCmds, redoCmds: r.redoCmds })
+      broadcastEncounterUpdate(db)
+      return { ...buildState(db), note: r.note, concentrationCheck: r.concentrationCheck }
+    }
+  )
 
-      const isDamage = amount < 0
-      const scaled = isDamage
-        ? -Math.max(0, Math.floor(Math.abs(amount) * (mode === 'half' ? 0.5 : mode === 'double' ? 2 : 1)))
-        : amount
-      if (scaled === 0) return { ...buildState(db), note: 'Resisted to 0 damage.' as string | undefined }
-
+  // One effect over several creatures (a fireball): the same amount, taken in
+  // full, halved (saved) or not at all, as a single undo step.
+  ipcMain.handle(
+    'encounter:applyArea',
+    (_e, amount: number, targets: { id: string; mode: DamageMode | 'none' }[], sourceId?: string | null) => {
+      const db = getDb()
+      const hit = Math.abs(Math.floor(Number(amount) || 0))
+      const blank = { ...buildState(db), note: undefined as string | undefined, concentrationChecks: [] as NonNullable<HpOutcome['concentrationCheck']>[] }
+      if (!hit || !Array.isArray(targets)) return blank
       const before = takeSnapshot(db)
       const undoCmds: PlayerCmd[] = []
       const redoCmds: PlayerCmd[] = []
-      let note: string | undefined
-      let concentrationCheck: { combatantId: string; name: string; spell: string; dc: number; clientId: string | null } | undefined
-
-      const source = sourceId && sourceId !== id ? (db.prepare('SELECT name FROM encounter_combatants WHERE id=?').get(sourceId) as { name: string } | undefined)?.name : undefined
-      const dmgText = `${Math.abs(scaled)}${mode === 'half' ? ' (halved)' : mode === 'double' ? ' (doubled)' : ''}`
-
-      const ownerId = c.companion_id ? c.owner_client_id : clientIdFor(db, c.party_member_id)
-      let wentDown = false
-      if (ownerId && isPlayerOnline(ownerId)) {
-        const cmd = c.companion_id
-          ? ({ cmd: 'companion_hp', companionId: c.companion_id, amount: scaled } as const)
-          : ({ cmd: 'hp_delta', amount: scaled } as const)
-        sendCommand(ownerId, cmd)
-        lastDmHp.set(ownerId, Date.now())
-        const inverse = c.companion_id
-          ? ({ cmd: 'companion_hp', companionId: c.companion_id, amount: -scaled } as const)
-          : ({ cmd: 'hp_delta', amount: -scaled } as const)
-        redoCmds.push({ clientId: ownerId, command: cmd })
-        undoCmds.push({ clientId: ownerId, command: inverse })
-        note = `${isDamage ? 'Damage' : 'Healing'} sent to ${c.name}'s sheet.`
-      } else {
-        const base = c.hp_current ?? 0
-        let next = base + scaled
-        next = Math.max(0, next)
-        if (c.hp_max != null) next = Math.min(c.hp_max, next)
-        db.prepare('UPDATE encounter_combatants SET hp_current=? WHERE id=?').run(next, id)
-        wentDown = base > 0 && next <= 0
-        if (wentDown && c.concentrating === 1) {
-          // Dropping to 0 ends concentration outright — no save to make.
-          db.prepare("UPDATE encounter_combatants SET concentrating=0, concentration_spell='' WHERE id=?").run(id)
-        }
+      const concentrationChecks: NonNullable<HpOutcome['concentrationCheck']>[] = []
+      let affected = 0
+      for (const t of targets) {
+        if (t.mode === 'none') continue
+        const c = db.prepare('SELECT * FROM encounter_combatants WHERE id=?').get(t.id) as CombatantRow | undefined
+        if (!c || c.is_lair === 1) continue
+        const r = changeHp(db, c, -hit, t.mode, sourceId)
+        undoCmds.push(...r.undoCmds)
+        redoCmds.push(...r.redoCmds)
+        if (r.concentrationCheck) concentrationChecks.push(r.concentrationCheck)
+        affected++
       }
-
-      logEvent(
-        isDamage ? 'damage' : 'heal',
-        isDamage
-          ? `${source ? `${source} hit ` : ''}${c.name} for ${dmgText} damage.`
-          : `${c.name} healed ${Math.abs(scaled)}.`,
-        { amount: Math.abs(scaled), target: c.name, source: source ?? null }
-      )
-      if (wentDown) logEvent('death', c.type === 'monster' ? `${c.name} was defeated.` : `${c.name} dropped to 0 HP.`)
-
-      if (isDamage && c.concentrating === 1 && !wentDown) {
-        const dc = Math.max(10, Math.floor(Math.abs(scaled) / 2))
-        concentrationCheck = { combatantId: id, name: c.name, spell: c.concentration_spell, dc, clientId: ownerId && isPlayerOnline(ownerId) ? ownerId : null }
-        note = `${c.name} is concentrating — Constitution save, DC ${dc}.`
-      }
-
-      pushUndo({ label: `${isDamage ? 'Damage' : 'Heal'} ${c.name}`, before, undoCmds, redoCmds })
+      if (affected === 0) return blank
+      pushUndo({ label: `Area damage (${affected})`, before, undoCmds, redoCmds })
       broadcastEncounterUpdate(db)
-      return { ...buildState(db), note, concentrationCheck }
+      return { ...buildState(db), note: `${hit} damage applied to ${affected} creature${affected === 1 ? '' : 's'}.` as string | undefined, concentrationChecks }
     }
   )
+
+  // Initiative typed in by hand (real dice at the table) — any number of
+  // creatures at once.
+  ipcMain.handle('encounter:setInitiatives', (_e, list: { id: string; initiative: number | null }[]) => {
+    const db = getDb()
+    if (!Array.isArray(list) || list.length === 0) return buildState(db)
+    const before = takeSnapshot(db)
+    keepingTurn(db, () => {
+      for (const item of list) {
+        const value = item.initiative == null || !Number.isFinite(item.initiative) ? null : Math.floor(item.initiative)
+        db.prepare('UPDATE encounter_combatants SET initiative=? WHERE id=?').run(value, item.id)
+        db.prepare('UPDATE party_members SET initiative=? WHERE id=(SELECT party_member_id FROM encounter_combatants WHERE id=?)').run(value, item.id)
+      }
+    })
+    pushUndo({ label: 'Set initiative', before })
+    broadcastEncounterUpdate(db)
+    return buildState(db)
+  })
+
+  // Drag-to-reorder, for breaking ties (or overruling the dice). The moved
+  // creature keeps its number if it still fits there; otherwise it takes the
+  // number of the one it was dropped on.
+  ipcMain.handle('encounter:move', (_e, id: string, targetId: string, place: 'before' | 'after') => {
+    const db = getDb()
+    const list = getSortedCombatants(db)
+    const moving = list.find((c) => c.id === id)
+    const target = list.find((c) => c.id === targetId)
+    if (!moving || !target || id === targetId) return buildState(db)
+    const before = takeSnapshot(db)
+    const rest = list.filter((c) => c.id !== id)
+    const at = rest.findIndex((c) => c.id === targetId) + (place === 'after' ? 1 : 0)
+    rest.splice(at, 0, moving)
+    const value = (c: CombatantRow | undefined, edge: number) => (c ? c.initiative ?? -Infinity : edge)
+    const mine = moving.initiative ?? -Infinity
+    const fits = mine <= value(rest[at - 1], Infinity) && mine >= value(rest[at + 1], -Infinity)
+    keepingTurn(db, () => {
+      if (!fits) db.prepare('UPDATE encounter_combatants SET initiative=? WHERE id=?').run(target.initiative, id)
+      rest.forEach((c, i) => db.prepare('UPDATE encounter_combatants SET sort_order=? WHERE id=?').run(i, c.id))
+    })
+    pushUndo({ label: `Move ${moving.name}`, before })
+    broadcastEncounterUpdate(db)
+    return buildState(db)
+  })
+
+  // Closes setup: the top of the order takes the first turn.
+  ipcMain.handle('encounter:begin', () => {
+    const db = getDb()
+    const state = getStateRow(db)
+    const none = { recharged: [] as { name: string; ability: string; roll: number; ready: boolean }[], lair: null as string | null }
+    const order = getSortedCombatants(db)
+    if (!state || state.started === 1 || order.length === 0) return { ...buildState(db), ...none }
+    const before = takeSnapshot(db)
+    db.prepare('UPDATE encounter_state SET started=1, round=1, current_index=0 WHERE id=1').run()
+    logEvent('turn', 'Initiative is set — round 1 begins.')
+    const turn = startOfTurn(db, order[0])
+    pushUndo({ label: 'Begin combat', before })
+    broadcastEncounterUpdate(db)
+    notifyTurn(db, 1)
+    return { ...buildState(db), ...turn }
+  })
+
+  ipcMain.handle('encounter:removeDefeated', () => {
+    const db = getDb()
+    const gone = getSortedCombatants(db).filter((c) => c.type === 'monster' && c.is_lair !== 1 && c.hp_current != null && c.hp_current <= 0)
+    if (gone.length === 0) return buildState(db)
+    const before = takeSnapshot(db)
+    keepingTurn(db, () => {
+      for (const c of gone) {
+        db.prepare('DELETE FROM encounter_combatants WHERE id=?').run(c.id)
+        db.prepare('DELETE FROM map_tokens WHERE combatant_id=?').run(c.id)
+      }
+    })
+    logEvent('combat', `Cleared ${gone.length} defeated creature${gone.length === 1 ? '' : 's'}.`)
+    pushUndo({ label: 'Clear defeated', before })
+    broadcastEncounterUpdate(db)
+    return buildState(db)
+  })
 
   // The result of a concentration save the DM rolled (or adjudicated). Failing
   // ends the spell; for a player the sheet is told to drop it.
@@ -818,19 +1035,13 @@ export function registerEncounterHandlers(): void {
 
   ipcMain.handle('encounter:removeCombatant', (_e, id: string) => {
     const db = getDb()
-    const stateRow = getStateRow(db)
     const before = takeSnapshot(db)
-    const sorted = getSortedCombatants(db)
-    const removedIdx = sorted.findIndex((c) => c.id === id)
-    const removed = sorted[removedIdx]
+    const removed = db.prepare('SELECT * FROM encounter_combatants WHERE id=?').get(id) as CombatantRow | undefined
 
-    db.prepare('DELETE FROM encounter_combatants WHERE id=?').run(id)
-    db.prepare('DELETE FROM map_tokens WHERE combatant_id=?').run(id)
-
-    if (stateRow && removedIdx !== -1 && removedIdx < stateRow.current_index) {
-      const newIdx = Math.max(0, stateRow.current_index - 1)
-      db.prepare('UPDATE encounter_state SET current_index=? WHERE id=1').run(newIdx)
-    }
+    keepingTurn(db, () => {
+      db.prepare('DELETE FROM encounter_combatants WHERE id=?').run(id)
+      db.prepare('DELETE FROM map_tokens WHERE combatant_id=?').run(id)
+    })
     if (removed) {
       logEvent('combat', `${removed.name} left the fight.`)
       pushUndo({ label: `Remove ${removed.name}`, before })
@@ -874,38 +1085,14 @@ export function registerEncounterHandlers(): void {
       nextIdx = 0
       nextRound++
     }
-    db.prepare('UPDATE encounter_state SET current_index=?, round=? WHERE id=1').run(
+    db.prepare('UPDATE encounter_state SET current_index=?, round=?, started=1 WHERE id=1').run(
       nextIdx,
       nextRound
     )
     if (nextRound !== stateRow.round) logEvent('turn', `Round ${nextRound} begins.`)
 
-    // Start of the incoming creature's turn: legendary actions refresh, spent
-    // recharge abilities roll to come back, a lair entry announces itself.
-    const incoming = combatants[nextIdx]
-    const recharged: { name: string; ability: string; roll: number; ready: boolean }[] = []
-    let lair: string | null = null
-    if (incoming) {
-      logEvent('turn', `${incoming.name}'s turn.`)
-      if (incoming.is_lair) {
-        lair = incoming.name
-        logEvent('boss', `Lair actions (${incoming.name}).`)
-      }
-      if (incoming.legendary_max > 0 && incoming.legendary_current !== incoming.legendary_max) {
-        db.prepare('UPDATE encounter_combatants SET legendary_current=legendary_max WHERE id=?').run(incoming.id)
-      }
-      const list = parseJson<Recharge[]>(incoming.recharges, [])
-      let changed = false
-      for (const r of list) {
-        if (r.ready) continue
-        const roll = d6()
-        const ready = roll >= r.min
-        recharged.push({ name: incoming.name, ability: r.name, roll, ready })
-        logEvent('boss', `${incoming.name} rolled ${roll} to recharge ${r.name}${ready ? ' — recharged!' : '.'}`)
-        if (ready) { r.ready = true; changed = true }
-      }
-      if (changed) db.prepare('UPDATE encounter_combatants SET recharges=? WHERE id=?').run(JSON.stringify(list), incoming.id)
-    }
+    // Re-read: ticking effects above may have changed the incoming row.
+    const { recharged, lair } = startOfTurn(db, getSortedCombatants(db)[nextIdx])
 
     pushUndo({ label: 'Next turn', before })
     const state = buildState(db)

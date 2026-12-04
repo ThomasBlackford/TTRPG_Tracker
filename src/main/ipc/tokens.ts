@@ -92,8 +92,8 @@ export function registerTokenHandlers(): void {
   ipcMain.handle('tokens:placeCombatants', (_e, mapId: string) => {
     const db = getDb()
     const combatants = db
-      .prepare('SELECT id, name, type, party_member_id FROM encounter_combatants ORDER BY initiative DESC NULLS LAST, sort_order')
-      .all() as { id: string; name: string; type: string; party_member_id: string | null }[]
+      .prepare('SELECT id, name, type, party_member_id, hidden FROM encounter_combatants WHERE is_lair = 0 ORDER BY initiative DESC NULLS LAST, sort_order')
+      .all() as { id: string; name: string; type: string; party_member_id: string | null; hidden: number }[]
     const have = new Set(
       (db.prepare('SELECT combatant_id FROM map_tokens WHERE map_id=? AND combatant_id IS NOT NULL').all(mapId) as { combatant_id: string }[]).map(
         (r) => r.combatant_id
@@ -107,7 +107,7 @@ export function registerTokenHandlers(): void {
       ).run(
         uuidv4(), mapId, c.name,
         0.08 + (slot % 8) * 0.07, 0.1 + Math.floor(slot / 8) * 0.08, 1,
-        c.type === 'party' ? PARTY_COLOR : MONSTER_COLOR, c.type, c.id, c.party_member_id, 0, null,
+        c.type === 'party' ? PARTY_COLOR : MONSTER_COLOR, c.type, c.id, c.party_member_id, c.hidden, null,
         new Date().toISOString()
       )
       slot++

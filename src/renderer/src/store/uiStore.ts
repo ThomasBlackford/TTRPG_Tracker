@@ -11,8 +11,8 @@ interface UIState {
   selectedCard: Card | null
   setSelectedCard: (card: Card | null) => void
 
-  cardForm: { open: boolean; editingCard: Card | null; defaultType: CardType }
-  openCardForm: (defaultType?: CardType, editingCard?: Card) => void
+  cardForm: { open: boolean; editingCard: Card | null; defaultType: CardType; draftName: string }
+  openCardForm: (defaultType?: CardType, editingCard?: Card, draftName?: string) => void
   closeCardForm: () => void
 
   memberForm: { open: boolean; editingId: string | null }
@@ -30,9 +30,9 @@ export const useUIStore = create<UIState>((set) => ({
   selectedCard: null,
   setSelectedCard: (card) => set({ selectedCard: card }),
 
-  cardForm: { open: false, editingCard: null, defaultType: 'npc' },
-  openCardForm: (defaultType = 'npc', editingCard) =>
-    set({ cardForm: { open: true, editingCard: editingCard ?? null, defaultType } }),
+  cardForm: { open: false, editingCard: null, defaultType: 'npc', draftName: '' },
+  openCardForm: (defaultType = 'npc', editingCard, draftName = '') =>
+    set({ cardForm: { open: true, editingCard: editingCard ?? null, defaultType, draftName } }),
   closeCardForm: () =>
     set((s) => ({ cardForm: { ...s.cardForm, open: false, editingCard: null } })),
 

@@ -63,7 +63,7 @@ export function RollLog({ rolls }: { rolls: RollResult[] }) {
                     }`}
                   >
                     <span className="truncate text-slate-300 mr-2">{r.playerName}</span>
-                    <span className="font-display font-semibold text-white" title={`d20 ${r.natural} ${r.modifier >= 0 ? '+' : ''}${r.modifier}`}>
+                    <span className="font-display font-semibold text-white" title={r.natural ? `d20 ${r.natural} ${r.modifier >= 0 ? '+' : ''}${r.modifier}` : 'Entered by hand'}>
                       {r.total}
                       {r.natural === 20 && <span className="text-emerald-400 text-[9px] ml-1">NAT</span>}
                       {r.natural === 1 && <span className="text-red-400 text-[9px] ml-1">NAT</span>}

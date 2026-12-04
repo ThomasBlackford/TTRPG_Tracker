@@ -4,6 +4,7 @@ import { X, Edit, Trash2, Eye, EyeOff, Tag, MonitorPlay, Image, ChevronRight, Lo
 import type { Card, CardType } from '../../types'
 import { useUIStore } from '../../store/uiStore'
 import { CardTypeBadge } from './CardTypeBadge'
+import { indexCards, outgoingLinks, splitWikiText } from '../../lib/graph'
 
 const FIELD_LABELS: Record<string, Record<string, string>> = {
   npc:      { race: 'Race', role: 'Role/Class', affiliation: 'Faction', status: 'Status', voice: 'Voice Notes' },
@@ -35,26 +36,58 @@ function CardChip({ card, onClick }: { card: Card; onClick: () => void }) {
   )
 }
 
+// Note text with its [[links]] live: an existing note opens, a missing one can
+// be written.
+function NoteText({ text, byName, onOpen, onCreate, className }: {
+  text: string
+  byName: Map<string, Card>
+  onOpen: (c: Card) => void
+  onCreate: (name: string) => void
+  className: string
+}) {
+  return (
+    <p className={`whitespace-pre-wrap leading-relaxed ${className}`}>
+      {splitWikiText(text).map((part, i) => {
+        if ('text' in part) return <span key={i}>{part.text}</span>
+        const target = byName.get(part.link.toLowerCase())
+        return (
+          <button
+            key={i}
+            onClick={() => (target ? onOpen(target) : onCreate(part.link))}
+            title={target ? `Open ${target.name}` : `No note called "${part.link}" yet — click to write it`}
+            className={`underline underline-offset-2 transition-colors ${target ? 'text-amber-300 hover:text-amber-200' : 'text-slate-500 decoration-dashed hover:text-slate-300'}`}
+          >
+            {part.label}
+          </button>
+        )
+      })}
+    </p>
+  )
+}
+
 export function CardDetail({ card, onRefresh }: { card: Card; onRefresh: () => void }) {
   const { setSelectedCard, openCardForm } = useUIStore()
   const [linkedCards, setLinkedCards] = useState<Card[]>([])
   const [backlinks, setBacklinks] = useState<Card[]>([])
   const [parentCard, setParentCard] = useState<Card | null>(null)
   const [children, setChildren] = useState<Card[]>([])
+  const [byName, setByName] = useState<Map<string, Card>>(new Map())
 
   useEffect(() => {
-    if (card.linked_cards?.length) {
-      window.api.cards.getMany(card.linked_cards).then(setLinkedCards)
-    } else {
-      setLinkedCards([])
-    }
-    window.api.cards.getBacklinks(card.id).then(setBacklinks)
+    // Links and backlinks count both the picked cards and [[links]] in the text.
+    window.api.cards.list().then((all) => {
+      const index = indexCards(all)
+      setByName(index.byName)
+      const mine = outgoingLinks({ ...card, parent_id: null }, index.byId, index.byName).ids
+      setLinkedCards(mine.map((id) => index.byId.get(id)!))
+      setBacklinks(all.filter((c) => c.id !== card.id && outgoingLinks({ ...c, parent_id: null }, index.byId, index.byName).ids.includes(card.id)))
+    })
     if (card.type === 'location') {
       if (card.parent_id) window.api.cards.get(card.parent_id).then(c => setParentCard(c))
       else setParentCard(null)
       window.api.cards.getChildren(card.id).then(setChildren)
     }
-  }, [card.id, card.linked_cards?.join(','), card.parent_id])
+  }, [card.id, card.updated_at, card.linked_cards?.join(','), card.parent_id])
 
   async function handleDelete() {
     if (!(await confirmAsync({ title: `Delete "${card.name}"?`, message: 'This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return
@@ -144,7 +177,7 @@ export function CardDetail({ card, onRefresh }: { card: Card; onRefresh: () => v
           <div>
             <h2 className="font-display text-lg font-semibold text-white leading-tight">{card.name}</h2>
             {card.description && (
-              <p className="mt-2 text-sm text-slate-400 leading-relaxed">{card.description}</p>
+              <NoteText text={card.description} byName={byName} onOpen={navigateTo} onCreate={(n) => openCardForm('lore', undefined, n)} className="mt-2 text-sm text-slate-400" />
             )}
           </div>
 
@@ -195,7 +228,7 @@ export function CardDetail({ card, onRefresh }: { card: Card; onRefresh: () => v
                 <Lock size={11} className="text-amber-500/60" />
                 <p className="text-xs text-amber-500/60 uppercase tracking-widest font-medium">DM Notes</p>
               </div>
-              <p className="text-sm text-amber-200/70 leading-relaxed whitespace-pre-wrap">{card.dm_notes}</p>
+              <NoteText text={card.dm_notes} byName={byName} onOpen={navigateTo} onCreate={(n) => openCardForm('lore', undefined, n)} className="text-sm text-amber-200/70" />
             </div>
           )}
 

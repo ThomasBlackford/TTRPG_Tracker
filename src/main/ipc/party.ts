@@ -12,10 +12,38 @@ interface MemberRow {
   resources: string
   client_id: string | null
   dm_notes: string
+  hp_current: number | null
+  hp_max: number | null
+  ac: number | null
+  init_mod: number
+  level: number | null
+  char_class: string
+  passive_perception: number | null
+  active: number
 }
 
 function rowToMember(row: MemberRow) {
-  return { ...row, resources: JSON.parse(row.resources) }
+  return { ...row, resources: JSON.parse(row.resources), active: row.active !== 0 }
+}
+
+// What a connected player's sheet says about them, kept so the DM still has it
+// when they're offline. Anything the sheet leaves blank doesn't overwrite what
+// the DM typed in.
+export interface SheetStats {
+  hp_current: number | null
+  hp_max: number | null
+  ac: number | null
+  level: number | null
+  char_class: string
+}
+
+export function rememberSheetStats(memberId: string, s: SheetStats): void {
+  getDb()
+    .prepare(
+      `UPDATE party_members SET hp_current=COALESCE(?, hp_current), hp_max=COALESCE(?, hp_max), ac=COALESCE(?, ac),
+       level=COALESCE(?, level), char_class=COALESCE(NULLIF(?, ''), char_class) WHERE id=?`
+    )
+    .run(s.hp_current ?? null, s.hp_max ?? null, s.ac ?? null, s.level ?? null, s.char_class ?? '', memberId)
 }
 
 // The party roster is no longer built by hand — a connecting player's synced
@@ -35,7 +63,7 @@ export function linkOrCreatePartyMember(
     | { id: string }
     | undefined
   if (existing) {
-    db.prepare('UPDATE party_members SET name=?, initiative=? WHERE id=?').run(trimmedName, initiative, existing.id)
+    db.prepare('UPDATE party_members SET name=?, initiative=COALESCE(?, initiative) WHERE id=?').run(trimmedName, initiative, existing.id)
     return existing.id
   }
 
@@ -46,7 +74,7 @@ export function linkOrCreatePartyMember(
     .prepare('SELECT id FROM party_members WHERE client_id IS NULL AND name = ? COLLATE NOCASE')
     .get(trimmedName) as { id: string } | undefined
   if (unlinkedMatch) {
-    db.prepare('UPDATE party_members SET client_id=?, initiative=? WHERE id=?').run(
+    db.prepare('UPDATE party_members SET client_id=?, initiative=COALESCE(?, initiative) WHERE id=?').run(
       clientId, initiative, unlinkedMatch.id
     )
     return unlinkedMatch.id
@@ -72,7 +100,9 @@ export function registerPartyHandlers(): void {
     const id = (member.id as string) || uuidv4()
     const existing = db.prepare('SELECT * FROM party_members WHERE id = ?').get(id) as MemberRow | undefined
     const resources = JSON.stringify(Array.isArray(member.resources) ? member.resources : [])
-    const sortOrder = typeof member.sort_order === 'number' ? member.sort_order : 0
+    const sortOrder =
+      typeof member.sort_order === 'number' ? member.sort_order
+      : existing?.sort_order ?? (db.prepare('SELECT COUNT(*) as c FROM party_members').get() as { c: number }).c
     const dmNotes = 'dm_notes' in member ? (member.dm_notes as string) : existing?.dm_notes ?? ''
 
     if (existing) {
@@ -89,6 +119,29 @@ export function registerPartyHandlers(): void {
         member.initiative ?? null, sortOrder, resources, dmNotes)
     }
 
+    // Combat stats: only what was actually sent is changed.
+    const stats = ['hp_current', 'hp_max', 'ac', 'init_mod', 'level', 'char_class', 'passive_perception', 'active'] as const
+    for (const key of stats) {
+      if (!(key in member)) continue
+      const raw = member[key]
+      const value =
+        key === 'char_class' ? String(raw ?? '')
+        : key === 'active' ? (raw ? 1 : 0)
+        : key === 'init_mod' ? Math.floor(Number(raw) || 0)
+        : raw == null || raw === '' ? null : Math.floor(Number(raw))
+      db.prepare(`UPDATE party_members SET ${key}=? WHERE id=?`).run(value, id)
+    }
+    // A newly added member with a max but no current HP starts at full.
+    db.prepare('UPDATE party_members SET hp_current = hp_max WHERE id=? AND hp_current IS NULL').run(id)
+
+    return rowToMember(db.prepare('SELECT * FROM party_members WHERE id = ?').get(id) as MemberRow)
+  })
+
+  // Cuts the tie to a Companion app (e.g. a player switched PCs and showed up
+  // as a second entry).
+  ipcMain.handle('party:unlink', (_e, id: string) => {
+    const db = getDb()
+    db.prepare('UPDATE party_members SET client_id=NULL WHERE id=?').run(id)
     return rowToMember(db.prepare('SELECT * FROM party_members WHERE id = ?').get(id) as MemberRow)
   })
 

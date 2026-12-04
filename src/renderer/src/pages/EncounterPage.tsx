@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { confirmAsync } from '../lib/confirm'
-import { ChevronLeft, Swords, SkipForward, Dices, Award, Undo2, Redo2, Hand, Save, Landmark, X } from 'lucide-react'
+import { ChevronLeft, Swords, SkipForward, Dices, Award, Undo2, Redo2, Hand, Save, Landmark, X, ListOrdered, Flame, Eraser } from 'lucide-react'
 import type { EncounterState, Combatant, PartyMember, ConnectedPlayer, RollResult } from '../types'
 import { CombatantRow } from '../components/encounter/CombatantRow'
 import { AddMonsterForm } from '../components/encounter/AddMonsterForm'
@@ -10,6 +10,8 @@ import { EncounterBuilder, DIFFICULTY_STYLE } from '../components/encounter/Enco
 import { ConcentrationChecks } from '../components/encounter/ConcentrationChecks'
 import type { PendingCheck } from '../components/encounter/ConcentrationChecks'
 import { CombatLogPanel } from '../components/encounter/CombatLogPanel'
+import { InitiativeModal } from '../components/encounter/InitiativeModal'
+import { AreaDamageModal } from '../components/encounter/AreaDamageModal'
 import { rateEncounter } from '../lib/dnd5e'
 
 export function EncounterPage() {
@@ -22,6 +24,8 @@ export function EncounterPage() {
   const [checks, setChecks] = useState<PendingCheck[]>([])
   const [saving, setSaving] = useState(false)
   const [saveName, setSaveName] = useState('')
+  const [initiativeOpen, setInitiativeOpen] = useState(false)
+  const [areaOpen, setAreaOpen] = useState(false)
   const [manualLevel, setManualLevel] = useState(() => {
     try { return parseInt(localStorage.getItem('lk-party-level') ?? '1', 10) || 1 } catch { return 1 }
   })
@@ -42,7 +46,16 @@ export function EncounterPage() {
     return window.api.encounter.onUpdate((s) => { if (s) setState(s) })
   }, [])
 
-  useEffect(() => window.api.partySync.onUpdate((s) => { setPlayers(s.players); setRolls(s.rolls ?? []) }), [])
+  useEffect(
+    () =>
+      window.api.partySync.onUpdate((s) => {
+        setPlayers(s.players)
+        setRolls(s.rolls ?? [])
+        // A player connecting for the first time joins the roster.
+        window.api.party.getMembers().then(setPartyMembers)
+      }),
+    []
+  )
 
   function flash(text: string) {
     setBanner(text)
@@ -69,6 +82,31 @@ export function EncounterPage() {
     if (s.recharged?.length) lines.push(s.recharged.map((r) => `${r.name}'s ${r.ability}: rolled ${r.roll} — ${r.ready ? 'recharged!' : 'still spent'}`).join(' · '))
     if (s.lair) lines.push(`${s.lair}: take the lair action now.`)
     if (lines.length) flash(lines.join('   |   '))
+  }
+
+  async function handleBegin() {
+    const s = await window.api.encounter.begin()
+    setState(s)
+    const lines: string[] = []
+    if (s.recharged?.length) lines.push(s.recharged.map((r) => `${r.name}'s ${r.ability}: rolled ${r.roll} — ${r.ready ? 'recharged!' : 'still spent'}`).join(' · '))
+    if (s.lair) lines.push(`${s.lair}: take the lair action now.`)
+    if (lines.length) flash(lines.join('   |   '))
+  }
+
+  async function handleMove(id: string, targetId: string, place: 'before' | 'after') {
+    setState(await window.api.encounter.move(id, targetId, place))
+  }
+
+  function handleAreaApplied(s: EncounterState) {
+    setState(s)
+    if (s.note) flash(s.note)
+    if (s.concentrationChecks?.length) {
+      const at = Date.now()
+      setChecks((list) => [
+        ...list.filter((c) => !s.concentrationChecks!.some((n) => n.combatantId === c.combatantId)),
+        ...s.concentrationChecks!.map((c) => ({ ...c, at }))
+      ])
+    }
   }
 
   async function handlePrev() {
@@ -218,10 +256,14 @@ export function EncounterPage() {
         <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-border bg-surface-raised flex-shrink-0">
           <div className="flex items-center gap-3">
             <Swords size={20} className="text-slate-500" />
-            <p className="text-sm text-slate-400">No fight running. Start one now, or plan one below.</p>
+            <p className="text-sm text-slate-400">
+              No fight running. {partyMembers.filter((m) => m.active).length > 0
+                ? `Starting one brings in ${partyMembers.filter((m) => m.active).length} of your party — connected or not.`
+                : 'Add your characters on the Party page and they join every fight.'}
+            </p>
           </div>
           <button onClick={handleStart} className="btn-primary flex items-center gap-2 px-5 py-2.5">
-            <Swords size={16} /> Start empty encounter
+            <Swords size={16} /> Start encounter
           </button>
         </div>
         <EncounterBuilder
@@ -233,8 +275,10 @@ export function EncounterPage() {
     )
   }
 
-  const { round, currentIndex } = state
-  const currentCombatant = combatants[currentIndex]
+  const { round, currentIndex, started } = state
+  const currentCombatant = started ? combatants[currentIndex] : undefined
+  const blankInitiative = combatants.filter((c) => !c.is_lair && c.initiative == null).length
+  const defeatedCount = combatants.filter((c) => c.type === 'monster' && !c.is_lair && c.hp_current != null && c.hp_current <= 0).length
   const inEncounterIds = new Set(combatants.map((c) => c.party_member_id).filter(Boolean))
   const availablePartyMembers = partyMembers.filter((m) => !inEncounterIds.has(m.id))
   const monsterCount = combatants.filter((c) => c.type === 'monster' && !c.is_lair).length
@@ -245,7 +289,7 @@ export function EncounterPage() {
       {/* Top bar */}
       <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-border bg-surface-raised flex-shrink-0 flex-wrap">
         <div className="flex items-center gap-4 min-w-0">
-          <span className="font-display text-white font-semibold text-xl tracking-wide uppercase">Round {round}</span>
+          <span className="font-display text-white font-semibold text-xl tracking-wide uppercase">{started ? `Round ${round}` : 'Setup'}</span>
           {currentCombatant && (
             <span className="text-sm text-slate-400 truncate">
               <span className="text-amber-300">{currentCombatant.name}</span>'s turn
@@ -298,6 +342,30 @@ export function EncounterPage() {
           </div>
 
           <button
+            onClick={() => setInitiativeOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border text-slate-300 hover:text-white hover:border-amber-500/50 transition-colors"
+            title="Type in everyone's initiative"
+          >
+            <ListOrdered size={13} /> Initiative
+          </button>
+          <button
+            onClick={() => setAreaOpen(true)}
+            disabled={combatants.length === 0}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border text-slate-300 hover:text-white hover:border-amber-500/50 transition-colors disabled:opacity-40"
+            title="Apply one amount of damage to several creatures (fireball, breath weapon…)"
+          >
+            <Flame size={13} /> Area
+          </button>
+          {defeatedCount > 0 && (
+            <button
+              onClick={async () => setState(await window.api.encounter.removeDefeated())}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border text-slate-300 hover:text-white hover:border-amber-500/50 transition-colors"
+              title="Remove defeated monsters from the order (award XP first)"
+            >
+              <Eraser size={13} /> Clear {defeatedCount} defeated
+            </button>
+          )}
+          <button
             onClick={handleAskInitiative}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-border text-slate-300 hover:text-white hover:border-amber-500/50 transition-colors"
             title="Ask every connected player to roll initiative on their own device"
@@ -322,20 +390,32 @@ export function EncounterPage() {
               </button>
             </>
           )}
-          <button
-            onClick={handlePrev}
-            disabled={combatants.length === 0}
-            className="flex items-center gap-1 px-3 py-1.5 text-xs border border-border text-slate-400 hover:text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <ChevronLeft size={13} /> Prev
-          </button>
-          <button
-            onClick={handleNext}
-            disabled={combatants.length === 0}
-            className="btn-primary flex items-center gap-1.5 !px-4 !py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            Next turn <SkipForward size={13} />
-          </button>
+          {started ? (
+            <>
+              <button
+                onClick={handlePrev}
+                disabled={combatants.length === 0}
+                className="flex items-center gap-1 px-3 py-1.5 text-xs border border-border text-slate-400 hover:text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft size={13} /> Prev
+              </button>
+              <button
+                onClick={handleNext}
+                disabled={combatants.length === 0}
+                className="btn-primary flex items-center gap-1.5 !px-4 !py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Next turn <SkipForward size={13} />
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={handleBegin}
+              disabled={combatants.length === 0}
+              className="btn-primary flex items-center gap-1.5 !px-4 !py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Begin combat <SkipForward size={13} />
+            </button>
+          )}
           <button
             onClick={handleEnd}
             className="px-3 py-1.5 text-xs border border-red-500/30 text-red-400 hover:bg-red-500/10 transition-colors"
@@ -348,6 +428,17 @@ export function EncounterPage() {
       {banner && (
         <div className="px-5 py-2 text-xs text-amber-200 bg-amber-500/10 border-b border-amber-500/30 animate-fade-in flex-shrink-0">
           {banner}
+        </div>
+      )}
+
+      {!started && combatants.length > 0 && (
+        <div className="px-5 py-2.5 text-xs text-slate-300 border-b border-border bg-surface-overlay/60 flex items-center gap-3 flex-shrink-0">
+          <span>
+            {blankInitiative > 0
+              ? `Waiting on ${blankInitiative} initiative${blankInitiative === 1 ? '' : 's'}. Click a number to type it, roll it, or let connected players send theirs.`
+              : 'Everyone has initiative. Check the order, then begin.'}
+          </span>
+          <button onClick={() => setInitiativeOpen(true)} className="ml-auto text-amber-400 hover:text-amber-300 whitespace-nowrap">Enter all…</button>
         </div>
       )}
 
@@ -372,7 +463,9 @@ export function EncounterPage() {
                     key={c.id}
                     combatant={c}
                     rank={i + 1}
-                    isCurrent={i === currentIndex}
+                    isCurrent={started && i === currentIndex}
+                    locked={c.type === 'party' && !!c.clientId && !!liveById.get(c.clientId)?.online}
+                    onMove={handleMove}
                     live={p ? { ...p.snapshot, online: p.online } : undefined}
                     ownerName={c.companion_id ? ownerName(c.owner_client_id) : undefined}
                     attackerId={currentCombatant && !currentCombatant.is_lair ? currentCombatant.id : null}
@@ -442,6 +535,26 @@ export function EncounterPage() {
           <CombatLogPanel />
         </div>
       </div>
+
+      {initiativeOpen && (
+        <InitiativeModal
+          combatants={combatants}
+          started={started}
+          onClose={() => setInitiativeOpen(false)}
+          onSaved={setState}
+          onBegin={handleBegin}
+        />
+      )}
+      {areaOpen && (
+        <AreaDamageModal
+          combatants={combatants}
+          players={players}
+          rolls={rolls}
+          attackerId={currentCombatant && !currentCombatant.is_lair ? currentCombatant.id : null}
+          onClose={() => setAreaOpen(false)}
+          onApplied={handleAreaApplied}
+        />
+      )}
     </div>
   )
 }

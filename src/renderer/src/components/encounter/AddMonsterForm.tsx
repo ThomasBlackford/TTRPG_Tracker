@@ -11,6 +11,8 @@ export interface MonsterInput {
   hp_max?: number
   ac?: number
   init_mod?: number
+  initiative?: number
+  hidden?: boolean
   xp?: number
   count?: number
   rollInitiative?: boolean
@@ -59,7 +61,9 @@ export function AddMonsterForm({ onAdd }: Props) {
   const [xp, setXp] = useState('')
   const [cr, setCr] = useState('')
   const [count, setCount] = useState('1')
-  const [rollInit, setRollInit] = useState(true)
+  const [initMode, setInitMode] = useState<'roll' | 'type' | 'blank'>('roll')
+  const [initValue, setInitValue] = useState('')
+  const [hidden, setHidden] = useState(false)
   const [grouped, setGrouped] = useState(true)
   const [savedNote, setSavedNote] = useState('')
   const [boss, setBoss] = useState(false)
@@ -105,8 +109,10 @@ export function AddMonsterForm({ onAdd }: Props) {
     await onAdd({
       ...current(),
       count: toInt(count) ?? 1,
-      rollInitiative: rollInit,
-      grouped: grouped && (toInt(count) ?? 1) > 1
+      rollInitiative: initMode === 'roll',
+      initiative: initMode === 'type' ? toInt(initValue) : undefined,
+      grouped: grouped && (toInt(count) ?? 1) > 1,
+      hidden
     })
   }
 
@@ -216,10 +222,36 @@ export function AddMonsterForm({ onAdd }: Props) {
         )}
       </div>
 
+      <div>
+        <label className="text-[10px] uppercase tracking-wider text-slate-500">Initiative</label>
+        <div className="flex mt-0.5">
+          {([['roll', 'Roll'], ['type', 'Type it'], ['blank', 'Later']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setInitMode(id)}
+              className={`flex-1 py-1 text-[11px] uppercase tracking-wider border -ml-px first:ml-0 transition-colors ${
+                initMode === id ? 'bg-amber-500/20 border-amber-500/60 text-white relative z-10' : 'border-border text-slate-500 hover:text-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {initMode === 'type' && (
+          <input
+            className="input text-sm text-center mt-1.5"
+            placeholder="Initiative"
+            inputMode="numeric"
+            value={initValue}
+            onChange={(e) => setInitValue(e.target.value.replace(/[^0-9-]/g, ''))}
+          />
+        )}
+      </div>
       <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
-        <input type="checkbox" checked={rollInit} onChange={(e) => setRollInit(e.target.checked)} /> Roll initiative (d20 + mod)
+        <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Hidden from the table (ambush)
       </label>
-      {rollInit && (toInt(count) ?? 1) > 1 && (
+      {initMode === 'roll' && (toInt(count) ?? 1) > 1 && (
         <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer -mt-1">
           <input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /> One roll for the whole group
         </label>
